@@ -81,6 +81,7 @@ class SettingsForm : Form
     public event Action<Settings> Saved;
     public event Action<string> ModeChosen;
     public event Action Started;
+    public event Action UpdateAsked;
 
     int S(float v) { return (int)(v * s); }
     Font F(float size, bool bold = false) { return new Font("Malgun Gothic", size * s, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
@@ -234,6 +235,10 @@ class SettingsForm : Form
         AddTab("번역 기록", new HistoryPage(draft, s, on => { applied.KeepHistory = on; if (Saved != null) Saved(applied.Copy()); }));
         AddTab("번역하지 않을 앱", new SkipPage(draft, s, () => { applied.Skip = new HashSet<string>(draft.Skip); if (Saved != null) Saved(applied.Copy()); }));
         Controls.Add(new Panel { BackColor = Color.FromArgb(218, 220, 224), Bounds = new Rectangle(0, S(39), S(960), 1) });
+        var update = new LinkLabel { Text = "버전 " + Installed.Version + " · 업데이트 확인", Font = small, TextAlign = ContentAlignment.MiddleRight, BackColor = Color.White, LinkColor = Blue, LinkBehavior = LinkBehavior.HoverUnderline, Bounds = new Rectangle(S(740), S(8), S(200), S(24)) };
+        update.LinkArea = new LinkArea(update.Text.IndexOf("업데이트"), "업데이트 확인".Length);
+        update.LinkClicked += (o, e) => { if (installing) Say("언어를 설치하는 중입니다. 끝난 뒤에 확인해 주세요."); else if (UpdateAsked != null) UpdateAsked(); };
+        Controls.Add(update);
         OpenTab(0);
         FormClosing += (o, e) => { if (installing) { e.Cancel = e.CloseReason == CloseReason.UserClosing; Say("언어를 설치하는 중입니다. 끝나면 닫을 수 있습니다."); } };
         Shown += (o, e) => Activate();

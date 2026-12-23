@@ -125,7 +125,7 @@ static class Installed
             {
                 gone.AddRange(new[] { "settings.txt", "glossary.txt", "history.txt", "glossary.txt.new", "history.txt.new" });
                 if (Directory.Exists(Path.Combine(dir, "engine")))
-                    gone.AddRange(new[] { "*.gguf", "*.gguf.part", "ggml*.dll", "llama*.dll", "llama*.zip*", "llama-server.exe", "libomp.dll", "mtmd.dll", "LICENSE*" }.SelectMany(p => Directory.GetFiles(Path.Combine(dir, "engine"), p)).Select(f => "engine\\" + Path.GetFileName(f)));
+                    gone.AddRange(new[] { "*.gguf", "*.gguf.part", "ggml*.dll", "llama*.dll", "llama*.zip*", "llama-server.exe", "libomp.dll", "mtmd.dll", "LICENSE*", "GEMMA-NOTICE.txt" }.SelectMany(p => Directory.GetFiles(Path.Combine(dir, "engine"), p)).Select(f => "engine\\" + Path.GetFileName(f)));
             }
             foreach (var n in gone) { string f = Inside(dir, n); if (f != null) Retry(() => File.Delete(f)); }
             File.Delete(Path.Combine(dir, List));

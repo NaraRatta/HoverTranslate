@@ -140,8 +140,17 @@ class Setup : Form
         if (!silent) { Application.Run(new Setup()); return 0; }
         int d = Array.IndexOf(args, "--dir"); string dir = d >= 0 && d + 1 < args.Length ? args[d + 1] : Installed.Location.Length > 0 ? Installed.Location : Default;
         try { Install(Path.GetFullPath(dir), args.Contains("--desktop"), v => { }); }
-        catch (Exception) { return 1; }
-        if (args.Contains("--run")) Start(dir, "--background");
+        catch (Exception x)
+        {
+            // 앱이 스스로 업데이트하던 중이면 까닭을 알리고 쓰던 앱을 다시 켠다.
+            if (args.Contains("--run"))
+            {
+                MessageBox.Show("업데이트하지 못했습니다. 쓰던 버전을 다시 켭니다.\n" + x.Message, "마우스 번역기 업데이트", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (File.Exists(Path.Combine(dir, Installed.Exe))) Start(dir, "--background");
+            }
+            return 1;
+        }
+        if (args.Contains("--run")) Start(dir, "--background --updated");
         return 0;
     }
 }

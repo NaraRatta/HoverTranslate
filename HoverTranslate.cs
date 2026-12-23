@@ -97,6 +97,7 @@ class Settings
     public Dictionary<string, Color> Colors = new Dictionary<string, Color>();   // 섞인 글의 번역본에서 언어별 색(바꾼 것만)
     static readonly int[] Palette = { 0x8AB4F8, 0xF48FB1, 0xFDD663, 0xFCAD70, 0x81C995, 0xC58AF9, 0x78D9EC, 0xFF8A80, 0xAED581, 0x9FA8DA };
     public Color ColorOf(string lang) { Color c; if (Colors.TryGetValue(lang, out c)) return c; int i = Array.FindIndex(Languages.All, l => l.Code == lang); return Color.FromArgb(255, Color.FromArgb(Palette[Math.Max(0, i) % Palette.Length])); }
+    public DateTime UpdateAt;   // 새 버전을 마지막으로 확인한 때
     public string ComposeFrom = "ko", ComposeTo = "en";   // 입력 번역 창의 두 언어
     public HashSet<string> Skip = new HashSet<string>();   // 번역하지 않을 앱의 실행 파일 이름
     public Dictionary<string, bool> On = new Dictionary<string, bool>();
@@ -138,6 +139,7 @@ class Settings
                 if (kv[0] == "read") s.Read = kv[1];
                 if (kv[0].StartsWith("key.") && Hotkeys.Actions.Contains(kv[0].Substring(4))) s.Keys[kv[0].Substring(4)] = Hotkey.Parse(kv[1]);
                 if (kv[0] == "compose") { var c = kv[1].Split(','); if (c.Length == 2 && c[0] != c[1] && c.All(x => Languages.All.Any(l => l.Code == x))) { s.ComposeFrom = c[0]; s.ComposeTo = c[1]; } }
+                long at; if (kv[0] == "updateAt" && long.TryParse(kv[1], out at) && at > 0 && at < DateTime.MaxValue.Ticks) s.UpdateAt = new DateTime(at);
                 int rgb;
                 if (kv[0].StartsWith("color.") && kv[1].Length == 7 && int.TryParse(kv[1].Substring(1), System.Globalization.NumberStyles.HexNumber, null, out rgb)) s.Colors[kv[0].Substring(6)] = Color.FromArgb(255, Color.FromArgb(rgb));
                 if (kv[0] == "history") s.KeepHistory = kv[1] != "0";
@@ -171,6 +173,7 @@ class Settings
         var lines = new List<string> { "target=" + Target, "ctrlOnly=" + (CtrlOnly ? "1" : "0"), "mode=" + Mode, "read=" + Read, "modelDir=" + ModelDir, "barDelay=" + BarDelay / 10 + "." + BarDelay % 10 };
         lines.AddRange(Hotkeys.Actions.Select(a => { Hotkey k; Keys.TryGetValue(a, out k); return "key." + a + "=" + k; })); lines.Add("compose=" + ComposeFrom + "," + ComposeTo);
         lines.AddRange(Colors.Select(c => "color." + c.Key + "=#" + (c.Value.ToArgb() & 0xFFFFFF).ToString("X6")));
+        lines.Add("updateAt=" + UpdateAt.Ticks);
         lines.Add("history=" + (KeepHistory ? "1" : "0")); lines.Add("skip=" + string.Join("|", Skip));
         if (!Pinned.IsEmpty) lines.Add("pinned=" + Pinned.X + "," + Pinned.Y + "," + Pinned.Width + "," + Pinned.Height);
         lines.AddRange(On.Select(o => "lang." + o.Key + "=" + (o.Value ? "1" : "0") + "," + Model(o.Key) + "," + (NotAuto.Contains(o.Key) ? "0" : "1")));
@@ -1026,6 +1029,8 @@ class App : Form
         if (direct) Begin(quiet); else OpenSettings();
         timer.Tick += async (s, e) => await Tick();
         timer.Start();
+        // 켤 때 하루 한 번만 새 버전을 확인한다.
+        if (DateTime.Now - cfg.UpdateAt > TimeSpan.FromDays(1) || cfg.UpdateAt > DateTime.Now) { cfg.UpdateAt = DateTime.Now; cfg.Save(); var ignored = Updater.Check(false, quiet, Quit); }
     }
 
     // 본체 창은 보이지 않는다.
@@ -1104,10 +1109,11 @@ class App : Form
         compose.CloseNow(); SyncKeys();
         settings.Saved += next =>
         {
-            next.Pinned = cfg.Pinned; next.CtrlOnly = cfg.CtrlOnly; next.Target = cfg.Target; next.ComposeFrom = cfg.ComposeFrom; next.ComposeTo = cfg.ComposeTo;
+            next.Pinned = cfg.Pinned; next.CtrlOnly = cfg.CtrlOnly; next.Target = cfg.Target; next.ComposeFrom = cfg.ComposeFrom; next.ComposeTo = cfg.ComposeTo; next.UpdateAt = cfg.UpdateAt;
             cfg = next; cfg.Save();
             reader.Configure(cfg); translator.Configure(cfg);
         };
+        settings.UpdateAsked += () => { var ignored = Updater.Check(true, false, Quit); };
         settings.ModeChosen += mode => { preview = mode == "pinned"; SyncPinned(); };
         bool go = false;
         settings.Started += () => { go = true; settings.Close(); };
@@ -1587,6 +1593,7 @@ class App : Form
         var copy = menu.Items.Add("마지막 번역 복사", null, (s, e) => CopyResult());
         menu.Opening += (s, e) => { area.Text = "끌어서 번역" + KeyName("area"); onItem.Text = "번역 켜기" + KeyName("toggle"); copy.Text = "마지막 번역 복사" + KeyName("copy"); };
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("업데이트 확인", null, (s, e) => { var ignored = Updater.Check(true, false, Quit); });
         menu.Items.Add("종료", null, (s, e) => Quit());
 
         tray.Icon = MakeIcon(true);
@@ -1674,6 +1681,8 @@ class App : Form
             bool direct = m >= 0 && m + 1 < args.Length;
             if (direct) cfg.Mode = args[m + 1];
             AutoStart.Repair();
+            int ut = Array.IndexOf(args, "--update-server");
+            if (ut >= 0 && ut + 1 < args.Length && args[ut + 1].StartsWith("http://127.0.0.1:")) Updater.TestServer = args[ut + 1];
             if (cfg.ModelDir.Length == 0 && SetupForm.Ready(Settings.DefaultDir)) cfg.ModelDir = Settings.DefaultDir;
             if (background && !SetupForm.Ready(cfg.ModelDir)) { Notice.Show("마우스 번역기를 켜지 못했습니다", "번역 모델이 없습니다. 앱을 직접 실행해서 내려받아 주세요."); return; }
             if (!SetupForm.Ready(cfg.ModelDir))
@@ -1683,6 +1692,7 @@ class App : Form
                     cfg.ModelDir = get.Dir; cfg.Save();
                 }
             var app = new App(cfg, at, cap, direct || background, background);
+            if (args.Contains("--updated")) { var ignored = Updater.Finished(); }
             Application.Run(app);
         }
     }
