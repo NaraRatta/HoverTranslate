@@ -1,0 +1,304 @@
+﻿// 설정 창의 용어집, 번역 기록, 번역하지 않을 앱 화면
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+using Point = System.Drawing.Point;
+using Size = System.Drawing.Size;
+
+class Page : Panel
+{
+    protected static readonly Color Blue = Color.FromArgb(26, 115, 232), Ink = Color.FromArgb(32, 33, 36), Grey = Color.FromArgb(95, 99, 104);
+    protected readonly float s;
+    public Page(float scale) { s = scale; BackColor = Color.White; Size = new Size(S(960), S(620)); Font = F(13); }
+    public virtual void Open() { }
+
+    protected int S(float v) { return (int)(v * s); }
+    protected Font F(float size, bool bold = false) { return new Font("Malgun Gothic", size * s, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
+    protected Label L(string text, Font f, Color c, float x, float y, float w, float h)
+    {
+        var l = new Label { Text = text, Font = f, ForeColor = c, Bounds = new Rectangle(S(x), S(y), S(w), S(h)), UseMnemonic = false };
+        Controls.Add(l); return l;
+    }
+    protected Button B(string text, bool main, float x, float y, float w, float h)
+    {
+        var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(S(x), S(y), S(w), S(h)), BackColor = main ? Blue : Color.White, ForeColor = main ? Color.White : Ink };
+        b.FlatAppearance.BorderColor = main ? Blue : Color.FromArgb(200, 204, 209);
+        Controls.Add(b); return b;
+    }
+    protected ListView Table(string name, float x, float y, float w, float h, params object[] columns)
+    {
+        var v = new ListView { View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, AccessibleName = name, Bounds = new Rectangle(S(x), S(y), S(w), S(h)), HeaderStyle = ColumnHeaderStyle.Nonclickable };
+        v.SmallImageList = new ImageList { ImageSize = new Size(1, S(26)) };   // 줄 높이
+        for (int i = 0; i < columns.Length; i += 2) v.Columns.Add((string)columns[i], S(Convert.ToSingle(columns[i + 1])));
+        typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(v, true, null);
+        Controls.Add(v); return v;
+    }
+    protected static string OneLine(string t) { t = t.Replace("\n", " "); return t.Length > 200 ? t.Substring(0, 200) + "…" : t; }
+}
+
+class GlossaryPage : Page
+{
+    readonly Settings cfg;
+    readonly ComboBox lang; readonly TextBox source, meaning; readonly Button put, remove, fresh; readonly ListView list; readonly Label note;
+    readonly List<string> codes;
+    Term editing;
+
+    public GlossaryPage(Settings cfg, float scale) : base(scale)
+    {
+        this.cfg = cfg;
+        codes = Languages.All.Where(l => l.Code != cfg.Target).Select(l => l.Code).ToList();
+        L("용어집", F(16, true), Ink, 20, 14, 300, 26);
+        L("여기 적은 낱말이 글에 있으면 고른 언어로 알아보고, 적어 둔 말로 번역합니다. 논문 용어나 게임 캐릭터 이름에 쓰기 좋습니다.", F(12), Grey, 20, 42, 900, 18);
+        L("언어", F(12), Grey, 20, 74, 100, 18); L("원문", F(12), Grey, 190, 74, 100, 18); L("번역할 말 (" + Languages.Get(cfg.Target).Name + ")", F(12), Grey, 500, 74, 200, 18);
+        lang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(S(20), S(94), S(158), S(28)), AccessibleName = "용어 언어" };
+        foreach (var c in codes) lang.Items.Add(Languages.Get(c).Name);
+        source = new TextBox { Bounds = new Rectangle(S(190), S(94), S(298), S(28)), MaxLength = 100, AccessibleName = "용어 원문" };
+        meaning = new TextBox { Bounds = new Rectangle(S(500), S(94), S(298), S(28)), MaxLength = 100, AccessibleName = "용어 번역" };
+        Controls.AddRange(new Control[] { lang, source, meaning });
+        put = B("추가", true, 810, 91, 130, 30);
+        list = Table("용어 목록", 20, 134, 920, 420, "언어", 150, "원문", 370, "번역할 말", 370);
+        list.CheckBoxes = true;
+        note = L("", F(12), Grey, 20, 570, 560, 36);
+        fresh = B("새로 입력", false, 660, 566, 110, 34); remove = B("체크한 용어 삭제", false, 780, 566, 160, 34);
+
+        lang.SelectedIndex = 0;
+        put.Click += (o, e) => Put();
+        fresh.Click += (o, e) => Clear();
+        remove.Click += (o, e) => Remove();
+        KeyEventHandler enter = (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Put(); } };
+        source.KeyDown += enter; meaning.KeyDown += enter;
+        lang.SelectedIndexChanged += (o, e) => Hint();
+        list.ItemSelectionChanged += (o, e) =>
+        {
+            if (!e.IsSelected) return;
+            editing = (Term)e.Item.Tag; lang.SelectedIndex = codes.IndexOf(editing.Lang); source.Text = editing.Source; meaning.Text = editing.Meaning; put.Text = "고치기";
+        };
+        list.ItemChecked += (o, e) => remove.Enabled = list.CheckedItems.Count > 0;
+        Fill();
+    }
+
+    public override void Open() { Hint(); }
+    void Hint() { string c = codes[lang.SelectedIndex]; note.Text = cfg.IsOn(c) ? "" : Languages.Get(c).Name + "는 지금 꺼져 있습니다. 설정에서 켜야 이 용어가 쓰입니다."; }
+
+    void Fill()
+    {
+        list.BeginUpdate(); list.Items.Clear();
+        foreach (var t in Glossary.All.Where(t => t.Target == cfg.Target && codes.Contains(t.Lang)).OrderBy(t => codes.IndexOf(t.Lang)).ThenBy(t => t.Source, StringComparer.CurrentCulture))
+            list.Items.Add(new ListViewItem(new[] { Languages.Get(t.Lang).Name, t.Source, t.Meaning }) { Tag = t });
+        list.EndUpdate(); remove.Enabled = false;
+    }
+
+    void Clear() { editing = null; list.SelectedItems.Clear(); source.Text = meaning.Text = ""; put.Text = "추가"; source.Focus(); }
+
+    void Put()
+    {
+        string a = source.Text.Trim(), b = meaning.Text.Trim();
+        if (a.Length == 0 || b.Length == 0) { note.Text = "원문과 번역할 말을 모두 적어 주세요."; return; }
+        bool ok = Glossary.Put(new Term { Lang = codes[lang.SelectedIndex], Target = cfg.Target, Source = a, Meaning = b }, editing);
+        Fill(); Clear();
+        note.Text = ok ? "'" + a + "' → '" + b + "' 저장했습니다. 바로 적용됩니다." : "용어집 파일을 저장하지 못했습니다. 폴더에 쓸 수 있는지 확인해 주세요.";
+    }
+
+    void Remove()
+    {
+        var gone = list.CheckedItems.Cast<ListViewItem>().Select(i => (Term)i.Tag).ToList();
+        if (gone.Count == 0 || MessageBox.Show(FindForm(), "체크한 용어 " + gone.Count + "개를 삭제할까요?", "용어집", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Glossary.Remove(gone); Fill(); Clear(); note.Text = gone.Count + "개를 삭제했습니다.";
+    }
+}
+
+class HistoryPage : Page
+{
+    readonly Settings cfg;
+    readonly FlowLayoutPanel tabs; readonly Button auto, edited, remove, cancel, kill, copy; readonly CheckBox keep, all;
+    readonly TextBox find, detail; readonly ListView list; readonly Label note;
+    string group = "en"; bool showEdited, deleting, filling;
+
+    static string Group(string code) { return code.StartsWith("zh") ? "zh" : code; }
+    static string TabName(string group) { return group == "zh" ? "중국어" : Languages.Get(group).Name; }
+
+    public HistoryPage(Settings cfg, float scale, Action<bool> keepChanged) : base(scale)
+    {
+        this.cfg = cfg;
+        L("번역 기록", F(16, true), Ink, 20, 14, 200, 26);
+        keep = new CheckBox { Text = "번역 기록 남기기", Checked = cfg.KeepHistory, Bounds = new Rectangle(S(230), S(15), S(160), S(24)) };
+        keep.CheckedChanged += (o, e) => { cfg.KeepHistory = keep.Checked; keepChanged(keep.Checked); };
+        Controls.Add(keep);
+        L("이 PC에만 저장됩니다.", F(12), Grey, 392, 18, 200, 18);
+        L("찾기", F(12), Grey, 664, 18, 34, 18);
+        find = new TextBox { Bounds = new Rectangle(S(700), S(14), S(240), S(26)), AccessibleName = "기록 찾기" };
+        find.TextChanged += (o, e) => Fill(); Controls.Add(find);
+        tabs = new FlowLayoutPanel { Bounds = new Rectangle(S(20), S(48), S(920), S(38)), AutoScroll = true, AccessibleName = "언어 탭" }; Controls.Add(tabs);
+        auto = B("자동번역", false, 20, 90, 120, 32); edited = B("수정번역", false, 139, 90, 120, 32);
+        auto.Click += (o, e) => { showEdited = false; Fill(); }; edited.Click += (o, e) => { showEdited = true; Fill(); };
+        remove = B("번역 기록 삭제하기", false, 780, 90, 160, 32);
+        all = new CheckBox { Text = "전체 선택", Bounds = new Rectangle(S(500), S(94), S(100), S(24)), Visible = false }; Controls.Add(all);
+        kill = B("선택한 기록 삭제", true, 610, 90, 200, 32); cancel = B("취소", false, 820, 90, 120, 32); kill.Visible = cancel.Visible = false;
+        list = Table("기록 목록", 20, 130, 920, 300, "시각", 120, "원문", 385, "번역", 385);
+        detail = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.FromArgb(249, 250, 251), BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(S(20), S(438), S(920), S(124)), AccessibleName = "기록 내용" }; Controls.Add(detail);
+        note = L("", F(12), Grey, 20, 576, 600, 20); copy = B("번역 복사", false, 820, 568, 120, 34);
+
+        remove.Click += (o, e) => Mode(true); cancel.Click += (o, e) => Mode(false); kill.Click += (o, e) => Kill();
+        all.CheckedChanged += (o, e) => { if (filling) return; filling = true; list.BeginUpdate(); foreach (ListViewItem i in list.Items) i.Checked = all.Checked; list.EndUpdate(); filling = false; Count(); };
+        list.ItemChecked += (o, e) => { if (filling) return; filling = true; all.Checked = list.Items.Count > 0 && list.CheckedItems.Count == list.Items.Count; filling = false; Count(); };
+        list.SelectedIndexChanged += (o, e) => ShowDetail();
+        copy.Click += (o, e) => { var r = Chosen; if (r != null) try { Clipboard.SetText(r.Target); note.Text = "번역을 복사했습니다."; } catch (ExternalException) { } };
+    }
+
+    Record Chosen { get { return list.SelectedItems.Count == 0 ? null : (Record)list.SelectedItems[0].Tag; } }
+
+    public override void Open()
+    {
+        var newest = History.All.LastOrDefault();
+        if (newest != null && !History.All.Any(r => Group(r.Lang) == group)) group = Group(newest.Lang);
+        Fill();
+    }
+
+    void Mark(Button b, bool on) { b.BackColor = on ? Color.FromArgb(232, 240, 254) : Color.White; b.ForeColor = on ? Blue : Ink; b.FlatAppearance.BorderColor = on ? Blue : Color.FromArgb(200, 204, 209); }
+
+    void Fill()
+    {
+        // 켜 둔 언어와 기록이 있는 언어만 탭으로 보여준다.
+        var groups = Languages.All.Where(l => (l.Code != cfg.Target && cfg.IsOn(l.Code)) || History.All.Any(r => r.Lang == l.Code)).Select(l => Group(l.Code)).Distinct().ToList();
+        if (groups.Count > 0 && !groups.Contains(group)) group = groups[0];
+        if (!tabs.Controls.Cast<Control>().Select(c => (string)c.Tag).SequenceEqual(groups))
+        {
+            foreach (var c in tabs.Controls.Cast<Control>().ToList()) c.Dispose();
+            foreach (var g in groups)
+            {
+                string mine = g;
+                var b = new Button { Text = TabName(g), Tag = g, FlatStyle = FlatStyle.Flat, AutoSize = true, MinimumSize = new Size(S(76), S(30)), Margin = new Padding(0, 0, S(6), S(4)) };
+                b.Click += (o, e) => { group = mine; Fill(); }; tabs.Controls.Add(b);
+            }
+        }
+        foreach (Button b in tabs.Controls) Mark(b, (string)b.Tag == group);
+        Mark(auto, !showEdited); Mark(edited, showEdited);
+
+        string want = find.Text.Trim();
+        var rows = History.All.Where(r => Group(r.Lang) == group && r.Edited == showEdited && (want.Length == 0 || r.Source.IndexOf(want, StringComparison.CurrentCultureIgnoreCase) >= 0 || r.Target.IndexOf(want, StringComparison.CurrentCultureIgnoreCase) >= 0)).Reverse();
+        filling = true;
+        list.BeginUpdate(); list.Items.Clear();
+        list.Items.AddRange(rows.Select(r => new ListViewItem(new[] { r.At.ToString("MM/dd HH:mm"), OneLine(r.Source), OneLine(r.Target) }) { Tag = r }).ToArray());
+        list.EndUpdate(); all.Checked = false;
+        filling = false;
+        Count(); ShowDetail();
+    }
+
+    void Mode(bool on)
+    {
+        deleting = on;
+        filling = true; list.CheckBoxes = on; filling = false;
+        remove.Visible = !on; all.Visible = kill.Visible = cancel.Visible = on;
+        Fill();
+    }
+
+    void Count()
+    {
+        int n = deleting ? list.CheckedItems.Count : 0;
+        kill.Text = n == 0 ? "선택한 기록 삭제" : "선택한 기록 삭제 (" + n + ")"; kill.Enabled = n > 0;
+        remove.Enabled = list.Items.Count > 0;
+        note.Text = list.Items.Count > 0 ? TabName(group) + " " + (showEdited ? "수정번역 " : "자동번역 ") + list.Items.Count + "개"
+            : find.Text.Trim().Length > 0 ? "찾는 말이 든 기록이 없습니다." : showEdited ? "화면 아래 번역 창에서 원문이나 번역을 고치면 여기에 쌓입니다." : "아직 번역한 기록이 없습니다.";
+    }
+
+    void ShowDetail()
+    {
+        var r = Chosen; copy.Enabled = r != null;
+        detail.Text = r == null ? "" : ("[원문]\n" + r.Source + "\n\n[번역]\n" + r.Target + (r.Before.Length > 0 ? "\n\n[고치기 전]\n" + r.Before : "")).Replace("\n", "\r\n");
+    }
+
+    void Kill()
+    {
+        var gone = list.CheckedItems.Cast<ListViewItem>().Select(i => (Record)i.Tag).ToList();
+        if (gone.Count == 0 || MessageBox.Show(FindForm(), "선택한 기록 " + gone.Count + "개를 삭제할까요? 되돌릴 수 없습니다.", "번역 기록", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        History.Remove(gone); Mode(false); note.Text = gone.Count + "개를 삭제했습니다.";
+    }
+}
+
+// 창이 어느 프로그램 것인지 알아낸다.
+static class Apps
+{
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p, uint flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    static uint lastPid; static string lastFile = "";
+
+    public static string FileOf(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000, false, pid);   // 관리자 권한 프로그램도 이름은 알 수 있다
+        if (p == IntPtr.Zero) return "";
+        try { var b = new StringBuilder(1024); int n = b.Capacity; return QueryFullProcessImageName(p, 0, b, ref n) ? b.ToString() : ""; }
+        finally { CloseHandle(p); }
+    }
+
+    public static string NameAt(Point p)
+    {
+        uint pid; GetWindowThreadProcessId(Native.WindowFromPoint(p), out pid);
+        if (pid != lastPid) { lastPid = pid; lastFile = pid == 0 ? "" : Path.GetFileName(FileOf(pid)).ToLowerInvariant(); }
+        return lastFile;
+    }
+
+    public static string Title(string file)
+    {
+        try { string d = FileVersionInfo.GetVersionInfo(file).FileDescription; if (!string.IsNullOrWhiteSpace(d)) return d.Trim(); } catch (Exception) { }
+        return Path.GetFileNameWithoutExtension(file);
+    }
+}
+
+class SkipPage : Page
+{
+    readonly Settings cfg; readonly Action changed; readonly ListView list; readonly Label note;
+    readonly Dictionary<string, string> names = new Dictionary<string, string>();
+    bool filling;
+
+    public SkipPage(Settings cfg, float scale, Action changed) : base(scale)
+    {
+        this.cfg = cfg; this.changed = changed;
+        L("번역하지 않을 앱", F(16, true), Ink, 20, 14, 300, 26);
+        L("체크한 앱 위에서는 글자를 읽지도, 번역하지도 않습니다. 영역을 직접 끌어서 번역하는 것은 됩니다.", F(12), Grey, 20, 42, 900, 18);
+        list = Table("앱 목록", 20, 72, 920, 482, "앱", 560, "실행 파일", 330); list.CheckBoxes = true;
+        note = L("", F(12), Grey, 20, 574, 480, 20);
+        var add = B("파일에서 찾기…", false, 660, 566, 140, 34); var again = B("새로 고침", false, 810, 566, 130, 34);
+        again.Click += (o, e) => Open();
+        add.Click += (o, e) =>
+        {
+            using (var d = new OpenFileDialog { Filter = "프로그램 (*.exe)|*.exe", Title = "번역하지 않을 앱 고르기" })
+                if (d.ShowDialog(FindForm()) == DialogResult.OK) { string k = Path.GetFileName(d.FileName).ToLowerInvariant(); names[k] = Apps.Title(d.FileName); cfg.Skip.Add(k); changed(); Open(); }
+        };
+        list.ItemChecked += (o, e) =>
+        {
+            if (filling) return;
+            string k = (string)e.Item.Tag;
+            if (e.Item.Checked) cfg.Skip.Add(k); else cfg.Skip.Remove(k);
+            changed(); Count();
+        };
+    }
+
+    void Count() { note.Text = cfg.Skip.Count == 0 ? "지금 열려 있는 앱이 보입니다. 체크하면 바로 적용됩니다." : cfg.Skip.Count + "개 앱에서 번역하지 않습니다."; }
+
+    public override void Open()
+    {
+        uint me = (uint)Process.GetCurrentProcess().Id;
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                try
+                {
+                    if (p.MainWindowHandle == IntPtr.Zero || (uint)p.Id == me) continue;
+                    string f = Apps.FileOf((uint)p.Id), k = Path.GetFileName(f).ToLowerInvariant();
+                    if (k.Length > 0 && !names.ContainsKey(k)) names[k] = Apps.Title(f);
+                }
+                catch (InvalidOperationException) { }   // 그사이 꺼진 프로그램
+        filling = true;
+        list.BeginUpdate(); list.Items.Clear();
+        foreach (var k in names.Keys.Union(cfg.Skip).OrderBy(k => cfg.Skip.Contains(k) ? 0 : 1).ThenBy(k => names.ContainsKey(k) ? names[k] : k, StringComparer.CurrentCulture))
+            list.Items.Add(new ListViewItem(new[] { names.ContainsKey(k) ? names[k] : Path.GetFileNameWithoutExtension(k), k }) { Tag = k, Checked = cfg.Skip.Contains(k) });
+        list.EndUpdate(); filling = false; Count();
+    }
+}

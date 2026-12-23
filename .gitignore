@@ -1,0 +1,14 @@
+# 이 폴더에는 다른 파일도 저장하므로, 앱에 필요한 것만 골라 올린다.
+/*
+!/.gitignore
+!/README.md
+!/*.cs
+!/build.cmd
+!/build-setup.cmd
+!/app.manifest
+!/app.ico
+!/ocr/
+!/installer/
+/installer/*
+!/installer/Setup.cs
+!/installer/setup.manifest
