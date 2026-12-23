@@ -324,19 +324,29 @@ class Reader
     // 넓은 영역(wide)은 PP-OCR로, 커서 주변(near)은 Windows로 동시에 읽고 합친다.
     public async Task<Hit> ReadPaddleAsync(Bitmap near, Rectangle nearAt, Bitmap wide, Rectangle wideAt, Point cursor)
     {
-        var mine = Task.Run(() => LocatePaddle(wide, new PointF(cursor.X - wideAt.X, cursor.Y - wideAt.Y), wideAt));
-        var others = new Dictionary<string, Hit>();
         float zoom = Math.Min(2f, (float)OcrEngine.MaxImageDimension / Math.Max(near.Width, near.Height));
-        if (engines.Count > 0)
-            using (var sb = ToSoftwareBitmap(near, zoom))
-                foreach (var tag in engines.Keys.ToList())
-                {
-                    var hit = await Run(tag, sb, zoom, new PointF(cursor.X - nearAt.X, cursor.Y - nearAt.Y), nearAt);
-                    if (hit != null) others[tag] = hit;
-                }
-        var pp = await mine;
-        Known = pp != null && pp.Line.Count(char.IsLetter) >= 2;
-        return Choose(pp, others);
+        // 작은 창에서는 near와 wide가 같은 그림이다. 그림은 동시에 쓸 수 없으므로 Windows용 사본을 먼저 만들고 나서 둘을 함께 돌린다.
+        using (var sb = engines.Count > 0 ? ToSoftwareBitmap(near, zoom) : null)
+        {
+            var mine = Task.Run(() => LocatePaddle(wide, new PointF(cursor.X - wideAt.X, cursor.Y - wideAt.Y), wideAt));
+            var theirs = RunAll(sb, zoom, new PointF(cursor.X - nearAt.X, cursor.Y - nearAt.Y), nearAt);
+            await Task.WhenAll(mine, theirs);   // 한쪽이 실패해도 둘 다 끝난 뒤에 그림을 치운다
+            var pp = mine.Result;
+            Known = pp != null && pp.Line.Count(char.IsLetter) >= 2;
+            return Choose(pp, theirs.Result);
+        }
+    }
+
+    async Task<Dictionary<string, Hit>> RunAll(SoftwareBitmap sb, float zoom, PointF local, Rectangle at)
+    {
+        var found = new Dictionary<string, Hit>();
+        if (sb == null) return found;
+        foreach (var tag in engines.Keys.ToList())
+        {
+            var hit = await Run(tag, sb, zoom, local, at);
+            if (hit != null) found[tag] = hit;
+        }
+        return found;
     }
 
     static bool Korean(string w) { return w.Any(Script.Hangul) && !w.Any(c => char.IsLetter(c) && !Script.Hangul(c)); }
@@ -1664,6 +1674,14 @@ class App : Form
         base.Dispose(disposing);
     }
 
+    // 예상하지 못한 오류: 하던 일을 막는 창 대신 알림으로 알리고, 까닭을 파일에 남긴다.
+    static void Failed(Exception e)
+    {
+        try { File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Settings.FilePath)), "error.txt"), DateTime.Now + "  " + Installed.Version + "\r\n" + e); }
+        catch (IOException) { } catch (UnauthorizedAccessException) { }
+        Notice.ErrorOnce("문제가 생겼지만 계속 실행합니다", "같은 일이 반복되면 앱 폴더의 error.txt를 개발자에게 보내 주세요.");
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -1685,6 +1703,8 @@ class App : Form
             ServicePointManager.UseNagleAlgorithm = false;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) => Failed(e.Exception);
             // 시험용: --settings 파일, --mirror 이 PC의 다운로드 서버, --mode 설정 창을 건너뛰고 바로 시작
             int ti = Array.IndexOf(args, "--test-installer");
             if (ti >= 0 && ti + 1 < args.Length) SettingsForm.TestInstaller = args[ti + 1];

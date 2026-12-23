@@ -123,7 +123,7 @@ static class Installed
             var gone = File.ReadAllLines(Path.Combine(dir, List)).Where(n => n.Length > 0).ToList();
             if (all)
             {
-                gone.AddRange(new[] { "settings.txt", "glossary.txt", "history.txt", "glossary.txt.new", "history.txt.new" });
+                gone.AddRange(new[] { "settings.txt", "glossary.txt", "history.txt", "error.txt", "glossary.txt.new", "history.txt.new" });
                 if (Directory.Exists(Path.Combine(dir, "engine")))
                     gone.AddRange(new[] { "*.gguf", "*.gguf.part", "ggml*.dll", "llama*.dll", "llama*.zip*", "llama-server.exe", "libomp.dll", "mtmd.dll", "LICENSE*", "GEMMA-NOTICE.txt" }.SelectMany(p => Directory.GetFiles(Path.Combine(dir, "engine"), p)).Select(f => "engine\\" + Path.GetFileName(f)));
             }
