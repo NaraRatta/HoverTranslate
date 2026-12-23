@@ -1011,7 +1011,8 @@ class App : Form
     Point last; DateTime movedAt = DateTime.UtcNow, checkedAt;
     bool done;
     byte[] lastPixels;
-    readonly MotionGuard motion = new MotionGuard(); bool video;   // 움직이는 화면 위라서 쉬는 중
+    readonly MotionGuard motion = new MotionGuard(); bool video;   // 움직이는 화면 위
+    Hit seen; int misses; DateTime readAt;   // 움직이는 화면에서 바로 앞에 읽은 글, 떠 있는 글을 잇달아 못 찾은 횟수, 다음에 읽을 때
     string shownText = "", shownWord = "", copyText = "";
     Rectangle anchor;
 
@@ -1411,8 +1412,16 @@ class App : Form
         catch (System.ComponentModel.Win32Exception) { return; }   // 잠금 화면 등 캡처할 수 없는 순간
         if (motion.Moving)
         {
-            if (!video) { video = true; seq++; LeaveText(); }
+            // 배경만 움직이고 글자는 그대로일 수 있다. 되풀이해 읽어서 같은 글이 이어질 때만 번역한다.
+            if (!video) { video = true; seen = null; misses = 1; readAt = now; }
             done = false; lastPixels = null;
+            if (busy || now < readAt || (now - movedAt).TotalMilliseconds < (BarMode ? cfg.BarDelay * 100 : BubbleDwellMs)) return;
+            busy = true;
+            try { await Process(p, true); }
+            catch (System.ComponentModel.Win32Exception) { }
+            finally { busy = false; }
+            // 글이 없는 영상에서는 드물게 읽어 PC를 덜 쓴다.
+            readAt = DateTime.UtcNow.AddMilliseconds(Showing || pending ? RecheckMs : seen != null ? 250 : 900);
             return;
         }
         video = false;
@@ -1433,7 +1442,36 @@ class App : Form
         HideOutput();
     }
 
-    async Task Process(Point p)
+    // 움직이는 화면에서 두 번 읽은 글이 같은 자리의 같은 글인지. 배경 때문에 한두 글자 다르게 읽힌 것은 봐준다.
+    static bool Steady(string text, Rectangle at, Hit h)
+    {
+        int slack = Math.Max(4, Math.Min(at.Height, h.Bounds.Height) / 3);
+        if (Math.Abs(at.Top - h.Bounds.Top) > slack || Math.Min(Math.Abs(at.Left - h.Bounds.Left), Math.Abs(at.Right - h.Bounds.Right)) > slack) return false;
+        string a = new string(text.Where(char.IsLetterOrDigit).ToArray()), b = new string(h.Text.Where(char.IsLetterOrDigit).ToArray());
+        if (a.Length == 0 || Math.Abs(a.Length - b.Length) * 8 > a.Length) return false;
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++)
+        {
+            int corner = row[0]; row[0] = i;
+            for (int j = 1; j <= b.Length; j++) { int up = row[j]; row[j] = Math.Min(Math.Min(up, row[j - 1]) + 1, corner + (a[i - 1] == b[j - 1] ? 0 : 1)); corner = up; }
+        }
+        return row[b.Length] * 8 <= a.Length;
+    }
+
+    // 움직이는 화면에서 읽은 글을 앞에 읽은 것과 견준다. 새로 번역할 글이면 true.
+    bool Settle(Hit hit, bool usable)
+    {
+        bool up = Showing || pending;
+        if (up && usable && shownText.Length > 0 && Steady(shownText, anchor, hit)) { misses = 0; seen = hit; return false; }
+        bool twice = usable && seen != null && Steady(seen.Text, seen.Bounds, hit);
+        seen = usable ? hit : null;
+        if (twice) { misses = 0; return true; }
+        // 떠 있던 글이 다른 글로 바뀌었으면 바로, 한 번 못 읽었을 뿐이면 한 번 더 보고 닫는다.
+        if (up && (usable || ++misses >= 2)) LeaveText();
+        return false;
+    }
+
+    async Task Process(Point p, bool moving = false)
     {
         done = true; checkedAt = DateTime.UtcNow;
         int my = seq;
@@ -1468,10 +1506,12 @@ class App : Form
         if (my != seq) return;
         // 읽는 사이에 글자가 있던 화면이 바뀌었으면 틀린 글이니 버리고, 멈춘 뒤에 다시 읽는다.
         var spot = hit == null ? Rectangle.Empty : Rectangle.Intersect(hit.Bounds, region);
-        if (spot.Width >= 8 && spot.Height >= 8)
+        if (!moving && spot.Width >= 8 && spot.Height >= 8)
             using (var fresh = Reader.Capture(spot))
                 if (MotionGuard.Changed(px, region.Width, new Point(spot.X - region.X, spot.Y - region.Y), Reader.Pixels(fresh), spot.Width, spot.Size)) { motion.Mark(DateTime.UtcNow); done = false; lastPixels = null; return; }
-        if (hit == null || (hit.Text.Count(char.IsLetter) < 2 && !hit.Text.Any(Script.Han)) || OnHangul(hit) || !Prepare(hit)) { LeaveText(); return; }
+        bool usable = hit != null && (hit.Text.Count(char.IsLetter) >= 2 || hit.Text.Any(Script.Han)) && !OnHangul(hit) && Prepare(hit);
+        if (moving) { if (Settle(hit, usable)) { var job2 = Translate(hit, p, false); } return; }
+        if (!usable) { LeaveText(); return; }
         if (hit.Text == shownText && (pending || ((BarMode || hit.Word == shownWord) && Showing))) return;
         // 같은 글을 다시 읽어 한두 글자만 다르면, 하던 번역은 계속하고 떠 있는 결과는 새 결과가 나올 때까지 둔다.
         bool again = Similar(hit.Text, shownText) && Rectangle.Intersect(hit.Bounds, anchor).Height > 0;

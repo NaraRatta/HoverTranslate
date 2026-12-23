@@ -3,5 +3,5 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("마우스 번역기")]
 [assembly: AssemblyProduct("마우스 번역기")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
