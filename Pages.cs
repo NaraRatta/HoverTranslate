@@ -1,4 +1,4 @@
-﻿// 설정 창의 용어집, 번역 기록, 번역하지 않을 앱 화면
+﻿// 설정 창의 번역보조, 번역 기록, 번역하지 않을 앱 화면
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -42,75 +42,152 @@ class Page : Panel
     protected static string OneLine(string t) { t = t.Replace("\n", " "); return t.Length > 200 ? t.Substring(0, 200) + "…" : t; }
 }
 
-class GlossaryPage : Page
+// 번역보조: 낱말을 여러 개 담은 묶음 파일을 켜고 끄고, 만들고, 주고받는다. 고친 내용은 저절로 저장된다.
+class PackPage : Page
 {
     readonly Settings cfg;
-    readonly ComboBox lang; readonly TextBox source, meaning; readonly Button put, remove, fresh; readonly ListView list; readonly Label note;
-    readonly List<string> codes;
-    Term editing;
+    readonly ListView list; readonly TextBox editor; readonly ComboBox langs; readonly Button copy, export, remove; readonly Label head, note;
+    readonly Timer typing = new Timer { Interval = 700 };
+    Pack now; string pending; bool filling;
 
-    public GlossaryPage(Settings cfg, float scale) : base(scale)
+    public PackPage(Settings cfg, float scale) : base(scale)
     {
         this.cfg = cfg;
-        codes = Languages.All.Where(l => l.Code != cfg.Target).Select(l => l.Code).ToList();
-        L("용어집", F(16, true), Ink, 20, 14, 300, 26);
-        L("여기 적은 낱말이 글에 있으면 고른 언어로 알아보고, 적어 둔 말로 번역합니다. 논문 용어나 게임 캐릭터 이름에 쓰기 좋습니다.", F(12), Grey, 20, 42, 900, 18);
-        L("언어", F(12), Grey, 20, 74, 100, 18); L("원문", F(12), Grey, 190, 74, 100, 18); L("번역할 말 (" + Languages.Get(cfg.Target).Name + ")", F(12), Grey, 500, 74, 200, 18);
-        lang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(S(20), S(94), S(158), S(28)), AccessibleName = "용어 언어" };
-        foreach (var c in codes) lang.Items.Add(Languages.Get(c).Name);
-        source = new TextBox { Bounds = new Rectangle(S(190), S(94), S(298), S(28)), MaxLength = 100, AccessibleName = "용어 원문" };
-        meaning = new TextBox { Bounds = new Rectangle(S(500), S(94), S(298), S(28)), MaxLength = 100, AccessibleName = "용어 번역" };
-        Controls.AddRange(new Control[] { lang, source, meaning });
-        put = B("추가", true, 810, 91, 130, 30);
-        list = Table("용어 목록", 20, 134, 920, 420, "언어", 150, "원문", 370, "번역할 말", 370);
+        L("번역보조", F(16, true), Ink, 20, 14, 300, 26);
+        L("파일 하나에 낱말을 여러 개 적어 두고, 체크해서 켜고 끕니다. 켠 파일의 낱말이 글에 있으면 적어 둔 말로 번역합니다.", F(12), Grey, 20, 42, 900, 18);
+        list = Table("번역보조 목록", 20, 72, 334, 436, "이름", 206, "낱말", 54, "종류", 52);
         list.CheckBoxes = true;
-        note = L("", F(12), Grey, 20, 570, 560, 36);
-        fresh = B("새로 입력", false, 660, 566, 110, 34); remove = B("체크한 용어 삭제", false, 780, 566, 160, 34);
+        var fresh = B("새로 만들기", true, 20, 518, 106, 32); var import = B("가져오기…", false, 134, 518, 106, 32);
+        export = B("내보내기…", false, 248, 518, 106, 32); remove = B("삭제", false, 20, 558, 106, 32); var folder = B("폴더 열기", false, 134, 558, 106, 32);
+        head = L("", F(14, true), Ink, 370, 72, 570, 24); head.AutoEllipsis = true;
+        editor = new TextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false, MaxLength = 1 << 19, BackColor = Color.White, Font = F(14), AccessibleName = "묶음 내용", Bounds = new Rectangle(S(370), S(100), S(570), S(408)) };
+        Controls.Add(editor);
+        langs = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(S(370), S(520), S(170), S(28)), AccessibleName = "언어 줄 넣기" };
+        langs.Items.Add("언어 줄 넣기…"); langs.Items.Add("중국어");
+        foreach (var l in Languages.All.Where(l => l.Code != cfg.Target)) langs.Items.Add(l.Name);
+        langs.SelectedIndex = 0; Controls.Add(langs);
+        copy = B("복사해서 고치기", false, 800, 518, 140, 32);
+        note = L("", F(12), Grey, 370, 556, 570, 54);
 
-        lang.SelectedIndex = 0;
-        put.Click += (o, e) => Put();
-        fresh.Click += (o, e) => Clear();
-        remove.Click += (o, e) => Remove();
-        KeyEventHandler enter = (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Put(); } };
-        source.KeyDown += enter; meaning.KeyDown += enter;
-        lang.SelectedIndexChanged += (o, e) => Hint();
-        list.ItemSelectionChanged += (o, e) =>
+        fresh.Click += (o, e) => New("이름: 새 묶음\n번역: " + Languages.Get(cfg.Target).Name + "\n\n# 한 줄에 하나씩 '원문 = 번역할 말'로 적으세요. #으로 시작하는 줄은 메모입니다.\n# 원문을 \"따옴표\"로 묶으면 다른 글자에 붙어 있지 않을 때만 바꿉니다.\n[" + (cfg.IsOn("ja") ? "일본어" : "영어") + "]\n");
+        copy.Click += (o, e) => { if (now != null) New("이름: 내 " + now.Name + "\n" + string.Join("\n", now.Text.Replace("\r", "").Split('\n').Where(l => !l.StartsWith("이름")))); };
+        import.Click += (o, e) =>
         {
-            if (!e.IsSelected) return;
-            editing = (Term)e.Item.Tag; lang.SelectedIndex = codes.IndexOf(editing.Lang); source.Text = editing.Source; meaning.Text = editing.Meaning; put.Text = "고치기";
+            using (var d = new OpenFileDialog { Title = "번역보조 파일 가져오기", Filter = "번역보조 파일 (*.txt)|*.txt|모든 파일|*.*", Multiselect = true })
+                if (d.ShowDialog(FindForm()) == DialogResult.OK) Import(d.FileNames);
         };
-        list.ItemChecked += (o, e) => remove.Enabled = list.CheckedItems.Count > 0;
-        Fill();
+        export.Click += (o, e) =>
+        {
+            Flush(); if (now == null) return;
+            using (var d = new SaveFileDialog { Title = "번역보조 파일 내보내기", Filter = "번역보조 파일 (*.txt)|*.txt", FileName = Path.GetFileName(now.Basic ? now.Name.Replace("·", " ") + ".txt" : now.FilePath) })
+                if (d.ShowDialog(FindForm()) == DialogResult.OK)
+                    try { File.WriteAllText(d.FileName, now.Text.Replace("\r", "").Replace("\n", "\r\n"), new UTF8Encoding(true)); Say("내보냈습니다. 받은 사람은 [가져오기]로 넣으면 됩니다."); }
+                    catch (IOException x) { Say("내보내지 못했습니다. " + x.Message); } catch (UnauthorizedAccessException) { Say("그 폴더에는 저장할 수 없습니다. 다른 곳을 골라 주세요."); }
+        };
+        remove.Click += (o, e) =>
+        {
+            if (now == null || now.Basic || MessageBox.Show(FindForm(), "'" + now.Name + "' 묶음을 삭제할까요?\n낱말 " + now.Count + "개가 함께 지워지고, 되돌릴 수 없습니다.", "번역보조", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            typing.Stop(); pending = null; string gone = now.Name;
+            bool ok = Packs.Delete(now); if (ok) now = null;
+            Fill(now); Say(ok ? "'" + gone + "' 묶음을 삭제했습니다." : "파일을 지우지 못했습니다. 다른 프로그램에서 열려 있는지 확인해 주세요.");
+        };
+        folder.Click += (o, e) => { try { Directory.CreateDirectory(Packs.Dir); Process.Start(Packs.Dir); } catch (Exception) { Say("폴더를 열지 못했습니다."); } };
+        langs.SelectedIndexChanged += (o, e) =>
+        {
+            if (langs.SelectedIndex <= 0) return;
+            string line = "[" + langs.SelectedItem + "]"; langs.SelectedIndex = 0;
+            int at = editor.Text.IndexOf(line);
+            if (at < 0) { editor.AppendText((editor.Text.Length == 0 || editor.Text.EndsWith("\n") ? "" : "\r\n") + "\r\n" + line + "\r\n"); at = editor.TextLength; } else at += line.Length;
+            editor.Focus(); editor.Select(at, 0); editor.ScrollToCaret();
+        };
+        list.ItemSelectionChanged += (o, e) => { if (!filling && e.IsSelected) { Flush(); Show((Pack)e.Item.Tag); } };
+        list.ItemChecked += (o, e) =>
+        {
+            if (filling) return;
+            var p = (Pack)e.Item.Tag; if (p.On == e.Item.Checked) return;
+            bool ok = Packs.Turn(p, e.Item.Checked);
+            Say("'" + p.Name + "'을(를) " + (p.On ? "켰습니다." : "껐습니다.") + (ok ? " 바로 적용됩니다." : " 하지만 저장하지 못해 앱을 다시 켜면 돌아갑니다."));
+        };
+        editor.TextChanged += (o, e) => { if (filling || now == null || now.Basic) return; pending = editor.Text; typing.Stop(); typing.Start(); };
+        editor.KeyDown += (o, e) => { if (e.Control && e.KeyCode == Keys.A) { editor.SelectAll(); e.SuppressKeyPress = true; } };
+        typing.Tick += (o, e) => Flush();
+        VisibleChanged += (o, e) => { if (!Visible) Flush(); };
+        Fill(null);
     }
 
-    public override void Open() { Hint(); }
-    void Hint() { string c = codes[lang.SelectedIndex]; note.Text = cfg.IsOn(c) ? "" : Languages.Get(c).Name + "는 지금 꺼져 있습니다. 설정에서 켜야 이 용어가 쓰입니다."; }
-
-    void Fill()
+    public override void Open()
     {
-        list.BeginUpdate(); list.Items.Clear();
-        foreach (var t in Glossary.All.Where(t => t.Target == cfg.Target && codes.Contains(t.Lang)).OrderBy(t => codes.IndexOf(t.Lang)).ThenBy(t => t.Source, StringComparer.CurrentCulture))
-            list.Items.Add(new ListViewItem(new[] { Languages.Get(t.Lang).Name, t.Source, t.Meaning }) { Tag = t });
-        list.EndUpdate(); remove.Enabled = false;
+        Flush(); string id = now == null ? null : now.Id;
+        Packs.Load();   // 폴더에서 직접 고친 파일도 반영한다
+        Fill(Packs.All.FirstOrDefault(p => p.Id == id));
     }
 
-    void Clear() { editing = null; list.SelectedItems.Clear(); source.Text = meaning.Text = ""; put.Text = "추가"; source.Focus(); }
+    void Say(string text) { note.ForeColor = Grey; note.Text = text; }
 
-    void Put()
+    void New(string text)
     {
-        string a = source.Text.Trim(), b = meaning.Text.Trim();
-        if (a.Length == 0 || b.Length == 0) { note.Text = "원문과 번역할 말을 모두 적어 주세요."; return; }
-        bool ok = Glossary.Put(new Term { Lang = codes[lang.SelectedIndex], Target = cfg.Target, Source = a, Meaning = b }, editing);
-        Fill(); Clear();
-        note.Text = ok ? "'" + a + "' → '" + b + "' 저장했습니다. 바로 적용됩니다." : "용어집 파일을 저장하지 못했습니다. 폴더에 쓸 수 있는지 확인해 주세요.";
+        Flush(); var p = Packs.Create(text);
+        if (p == null) { Say("앱 폴더에 저장하지 못했습니다. 폴더에 쓸 수 있는지 확인해 주세요."); return; }
+        Fill(p); Say("만들었습니다. 고치면 저절로 저장됩니다. '이름:' 줄에서 이름을 바꿀 수 있습니다.");
+        editor.Focus(); editor.Select(editor.TextLength, 0);
     }
 
-    void Remove()
+    public void Import(string[] files)
     {
-        var gone = list.CheckedItems.Cast<ListViewItem>().Select(i => (Term)i.Tag).ToList();
-        if (gone.Count == 0 || MessageBox.Show(FindForm(), "체크한 용어 " + gone.Count + "개를 삭제할까요?", "용어집", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        Glossary.Remove(gone); Fill(); Clear(); note.Text = gone.Count + "개를 삭제했습니다.";
+        Flush(); Pack last = null; int count = 0; var bad = new List<string>();
+        foreach (var f in files)
+            try { last = Packs.Import(f); count++; }
+            catch (Exception x) { if (!(x is IOException || x is InvalidDataException || x is UnauthorizedAccessException)) throw; bad.Add(Path.GetFileName(f) + ": " + x.Message); }
+        if (last != null) Fill(last);
+        Say((count > 0 ? count + "개를 가져와 켰습니다. " : "") + string.Join("\n", bad.Take(2)));
     }
+
+    void Fill(Pack select)
+    {
+        filling = true; list.BeginUpdate(); list.Items.Clear();
+        foreach (var p in Packs.All) list.Items.Add(new ListViewItem(new[] { p.Name, p.Count.ToString(), p.Basic ? "기본" : "내 것" }) { Tag = p, Checked = p.On });
+        list.EndUpdate();
+        var item = list.Items.Cast<ListViewItem>().FirstOrDefault(i => i.Tag == select) ?? list.Items.Cast<ListViewItem>().FirstOrDefault();
+        if (item != null) { item.Selected = item.Focused = true; item.EnsureVisible(); }
+        filling = false;
+        Show(item == null ? null : (Pack)item.Tag);
+    }
+
+    void Show(Pack p)
+    {
+        filling = true; now = p; pending = null; typing.Stop();
+        head.Text = p == null ? "" : p.Name; editor.Text = p == null ? "" : p.Text.Replace("\r", "").Replace("\n", "\r\n");
+        editor.ReadOnly = p == null || p.Basic; editor.BackColor = Color.White;
+        langs.Visible = p != null && !p.Basic; copy.Visible = p != null && p.Basic; export.Enabled = p != null; remove.Enabled = p != null && !p.Basic;
+        filling = false; Status(false);
+    }
+
+    void Status(bool saved)
+    {
+        if (now == null) { Say("[새로 만들기]를 누르거나, 받은 파일을 [가져오기]로 넣으세요."); return; }
+        if (now.Problems.Count > 0) { note.ForeColor = Color.FromArgb(197, 57, 41); note.Text = string.Join("\n", now.Problems.Take(2)) + (now.Problems.Count > 2 ? "  외 " + (now.Problems.Count - 2) + "줄" : ""); return; }
+        if (now.Basic) { Say((now.Note.Length > 0 ? now.Note + ". " : "") + "앱에 든 묶음이라 업데이트할 때 바뀝니다. 고치려면 복사해서 쓰세요."); return; }
+        string off = now.Target != cfg.Target ? " 지금은 " + Languages.Get(cfg.Target).Name + "로 번역하고 있어 쓰이지 않습니다." : "";
+        var unused = now.Terms.Select(t => t.Lang).Distinct().Where(c => !cfg.IsOn(c)).ToList();
+        if (off.Length == 0 && unused.Count > 0 && unused.Count == now.Terms.Select(t => t.Lang).Distinct().Count()) off = " " + Languages.Get(unused[0]).Name + "가 꺼져 있습니다. 설정에서 켜야 쓰입니다.";
+        Say((saved ? "저장했습니다. " : "") + "낱말 " + now.Count + "개." + off);
+    }
+
+    // 고친 내용을 파일에 쓴다.
+    void Flush()
+    {
+        typing.Stop(); if (pending == null || now == null) return;
+        string text = pending; pending = null; int i = Packs.All.IndexOf(now);
+        if (i < 0) return;
+        if (!Packs.Save(now, text)) { Say("저장하지 못했습니다. 폴더에 쓸 수 있는지 확인해 주세요."); return; }
+        now = Packs.All[i];
+        if (IsDisposed || Disposing) return;
+        var item = list.Items.Cast<ListViewItem>().FirstOrDefault(x => ((Pack)x.Tag).Id == now.Id);
+        if (item != null) { item.Tag = now; item.SubItems[0].Text = now.Name; item.SubItems[1].Text = now.Count.ToString(); }
+        head.Text = now.Name; Status(true);
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) { Flush(); typing.Dispose(); } base.Dispose(disposing); }
 }
 
 class HistoryPage : Page

@@ -63,6 +63,12 @@ class BarPanel : Form
     readonly Timer anim = new Timer { Interval = 15 }, typing = new Timer { Interval = 600 };
     readonly LineBox srcBox = Ready(Color.FromArgb(210, 214, 220));
     readonly LineBox dstBox = Ready(Color.White);   // 언어별로 색을 나눠 보인다
+    readonly LineBox otherBox = Ready(Color.FromArgb(168, 199, 250));   // 다른 모델의 번역
+    string otherName;             // 다른 모델의 이름. 아직 부르지 않았으면 null
+    bool otherDone;
+    Rectangle link;
+    public bool CanAsk;           // 받아 둔 다른 모델이 있는지
+    public event Action OtherAsked;
     List<Tint> tints = Tinted.None;
     List<Segment> segs = new List<Segment>();
     string compact = "", compactSource = "", lang = "auto", status = Hint;
@@ -96,20 +102,20 @@ class BarPanel : Form
         BackColor = Back;
         KeyPreview = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        Controls.Add(srcBox); Controls.Add(dstBox);
+        Controls.Add(srcBox); Controls.Add(dstBox); Controls.Add(otherBox); otherBox.ReadOnly = true; otherBox.BackColor = Field;
         anim.Tick += (s, e) => Step();
         typing.Tick += (s, e) => { typing.Stop(); if (Open && SourceEdited != null) SourceEdited(srcBox.Text.Trim()); };
         srcBox.TextChanged += (s, e) =>
         {
             if (filling) return;
-            Refit();
+            NoOther(); Refit();
             segs = new List<Segment>(); lang = "auto";
             if (WordClicked != null) WordClicked(null, Rectangle.Empty);
             typing.Stop(); typing.Start();
         };
         dstBox.TextChanged += (s, e) => { if (filling) return; Refit(); if (RowChosen != null) RowChosen(dstBox.Text); if (TargetEdited != null) TargetEdited(); };
         srcBox.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left && srcBox.SelectionLength == 0) ClickSource(e.Location); };
-        srcBox.Scrolled += () => Invalidate(); dstBox.Scrolled += () => Invalidate();
+        srcBox.Scrolled += () => Invalidate(); dstBox.Scrolled += () => Invalidate(); otherBox.Scrolled += () => Invalidate();
         Deactivate += (s, e) => { if (Open && Expanded) Dismiss(); };
     }
 
@@ -130,7 +136,32 @@ class BarPanel : Form
     // 글상자 밖(여백, 안내문)에서 굴려도 번역이 넘어간다.
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (Expanded) (e.Y < srcBox.Bottom + S(6) ? srcBox : dstBox).Wheel(e.Delta);
+        if (Expanded) (e.Y < srcBox.Bottom + S(6) ? srcBox : otherName != null && e.Y > dstBox.Bottom + S(4) ? otherBox : dstBox).Wheel(e.Delta);
+    }
+
+    IEnumerable<LineBox> Boxes { get { return otherName != null ? new[] { srcBox, dstBox, otherBox } : new[] { srcBox, dstBox }; } }
+    void NoOther() { otherName = null; otherDone = false; otherBox.Visible = false; }
+
+    // 다른 모델의 번역을 번역본 아래에 보여준다. done이 false면 기다리는 중이라는 안내
+    public void SetOther(string model, string text, bool done)
+    {
+        if (!Open) return;
+        Expand();
+        otherName = model; otherDone = done;
+        otherBox.Text = text; otherBox.Even(); Arrange(); otherBox.Visible = Expanded; anim.Start();
+    }
+    public bool HasOther { get { return otherName != null; } }
+
+    string LinkText { get { return !Expanded || segs.Count == 0 && otherName == null ? "" : otherDone ? "이 번역으로 바꾸기" : otherName == null && CanAsk ? "다른 모델로 번역" : ""; } }
+    protected override void OnMouseMove(MouseEventArgs e) { Cursor = LinkText.Length > 0 && link.Contains(e.Location) ? Cursors.Hand : Cursors.Default; base.OnMouseMove(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        pressed = e.Location; base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left || LinkText.Length == 0 || !link.Contains(e.Location)) return;
+        if (!otherDone) { if (OtherAsked != null) OtherAsked(); return; }
+        string text = otherBox.Text; NoOther();
+        dstBox.SelectAll(); dstBox.SelectedText = text;   // 사용자가 고친 것으로 치고 수정번역에 남긴다
+        dstBox.Even(); Refit();
     }
 
     // 글을 고치는 동안에도 줄 수에 맞춰 창이 커지고 작아진다.
@@ -161,7 +192,7 @@ class BarPanel : Form
         if (m.Msg == 0x21)
         {
             var p = PointToClient(MousePosition);
-            bool box = Expanded && (srcBox.Bounds.Contains(p) || dstBox.Bounds.Contains(p));
+            bool box = Expanded && Boxes.Any(b => b.Bounds.Contains(p));
             m.Result = (IntPtr)(box ? 1 : 3);
             return;
         }
@@ -203,7 +234,7 @@ class BarPanel : Form
             before = Native.GetForegroundWindow();
         }
         typing.Stop();
-        Expanded = false; srcBox.Visible = dstBox.Visible = false; status = Hint;
+        Expanded = false; srcBox.Visible = dstBox.Visible = false; NoOther(); status = Hint;
         tints = colors ?? Tinted.None;
         Fill(list, language, true);
         waiting = message != null;
@@ -221,7 +252,7 @@ class BarPanel : Form
     public void SetTranslation(List<Segment> list, string language, List<Tint> colors = null)
     {
         tints = colors ?? Tinted.None;
-        status = Hint;
+        status = Hint; NoOther();
         Fill(list, language, false);
         Arrange(); anim.Start();
     }
@@ -273,7 +304,7 @@ class BarPanel : Form
         srcFont = new Font("Malgun Gothic", 13 * s, GraphicsUnit.Pixel);
         dstFont = new Font("Malgun Gothic", 15 * s, FontStyle.Bold, GraphicsUnit.Pixel);
         hintFont = new Font("Malgun Gothic", 11 * s, GraphicsUnit.Pixel);
-        srcBox.Font = srcFont; dstBox.Font = dstFont;
+        srcBox.Font = srcFont; dstBox.Font = dstFont; otherBox.Font = dstFont;
     }
 
     void GrabTaskbar()
@@ -294,7 +325,7 @@ class BarPanel : Form
     void PickSide(Rectangle reading)
     {
         cardW = Math.Min(S(720), screen.Width - S(40));
-        int mid = (screen.Width - cardW) / 2, left = S(20), right = screen.Width - cardW - S(20), high = barH + S(250);
+        int mid = (screen.Width - cardW) / 2, left = S(20), right = screen.Width - cardW - S(20), high = barH + S(330);
         reading.Inflate(S(16), S(16));
         Func<int, long> covered = x =>
         {
@@ -319,8 +350,9 @@ class BarPanel : Form
         else
         {
             int x = cardX + S(12), y = S(9);
-            foreach (var box in new[] { srcBox, dstBox })
+            foreach (var box in Boxes)
             {
+                if (box == otherBox) y += S(16);   // 모델 이름 자리
                 // 폭을 먼저 정해야 몇 줄인지 알 수 있다. 오른쪽은 스크롤 표시 자리로 비워 둔다.
                 if (box.Width != w - S(18)) box.Width = w - S(18);
                 box.Bounds = new Rectangle(x + S(6), y, w - S(18), Math.Min(box.Rows, LineBox.MaxRows) * box.RowHeight);
@@ -386,8 +418,11 @@ class BarPanel : Form
         else
         {
             using (var b = new SolidBrush(Field))
-                foreach (var box in new[] { srcBox, dstBox }) g.FillRectangle(b, box.Left - S(6), box.Top - S(4), box.Width + S(18), box.Height + S(8));
-            foreach (var box in new[] { srcBox, dstBox }) DrawThumb(g, box.Right + S(5), box.Top, box.Height, box.FullHeight, box.Offset);
+                foreach (var box in Boxes) g.FillRectangle(b, box.Left - S(6), box.Top - S(4), box.Width + S(18), box.Height + S(8));
+            foreach (var box in Boxes) DrawThumb(g, box.Right + S(5), box.Top, box.Height, box.FullHeight, box.Offset);
+            if (otherName != null) TextRenderer.DrawText(g, otherName, hintFont, new Point(x, otherBox.Top - S(20)), Color.FromArgb(154, 160, 166));
+            var size = TextRenderer.MeasureText(LinkText, hintFont); link = new Rectangle(x + w - size.Width, contentH - S(20), size.Width, S(19));
+            if (LinkText.Length > 0) TextRenderer.DrawText(g, LinkText, hintFont, link, Color.FromArgb(138, 180, 248), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             TextRenderer.DrawText(g, status, hintFont, new Rectangle(x, contentH - S(18), w, S(16)), Color.FromArgb(154, 160, 166), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
         using (var p = new Pen(Color.FromArgb(95, 99, 104))) g.DrawLines(p, new[] { new Point(card.Left, card.Bottom), new Point(card.Left, 0), new Point(card.Right - 1, 0), new Point(card.Right - 1, card.Bottom) });
@@ -420,8 +455,6 @@ class BarPanel : Form
             pos += t.Text.Length;
         }
     }
-
-    protected override void OnMouseDown(MouseEventArgs e) { pressed = e.Location; }
 
     // 내려간 아이콘을 누르면 패널을 치우고, 같은 자리의 진짜 작업 표시줄에 클릭을 넘긴다.
     protected override void OnMouseUp(MouseEventArgs e)

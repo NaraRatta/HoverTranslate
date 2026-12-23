@@ -1027,6 +1027,7 @@ class App : Form
         frame = new FocusFrame(capturable);
         panel.RowChosen += t => copyText = t;
         panel.Dismissed += () => Reset();
+        panel.OtherAsked += () => { var ignored = Again(); };
         panel.TargetEdited += () => Edited(panel.SourceText, panel.TargetText);
         panel.SourceEdited += async t => await Retranslate(t);
         panel.WordClicked += async (w, r) => await ShowWord(w, r);
@@ -1072,6 +1073,7 @@ class App : Form
         if (action == "toggle") Toggle();
         else if (action == "area") PickArea();
         else if (action == "copy") CopyResult();
+        else if (action == "again") { var ignored = Again(); }
         else { var ignored = OpenCompose(); }
     }
 
@@ -1195,9 +1197,10 @@ class App : Form
         if (panel.Editing || panel.Touches(p)) { panel.Expand(); hideAt = null; last = p; movedAt = now; return true; }
         var keep = anchor; keep.Inflate(6, 6);
         if (!panel.Expanded && keep.Contains(p)) { hideAt = null; return false; }
+        if (panel.HasOther && keep.Contains(p)) { hideAt = null; last = p; movedAt = now; return true; }   // 단축키로 다른 모델을 불러 놓고 글 위에 있는 중
 
         // 빠르게 아래로 내리는 중이면 패널에 닿을 때까지 기다린다.
-        bool diving = !panel.Expanded && p.Y - last.Y >= 12 * Native.ScaleAt(p);
+        bool diving = (!panel.Expanded || panel.HasOther) && p.Y - last.Y >= 12 * Native.ScaleAt(p);
         if (diving) hideAt = now.AddMilliseconds(600);
         else if (hideAt == null) hideAt = now.AddMilliseconds(pending ? 2000 : panel.Expanded ? 500 : 250);
         if (now > hideAt) Reset();
@@ -1238,7 +1241,7 @@ class App : Form
         catch (Exception) { error = "번역하지 못했습니다."; }
         if (my != editSeq || !panel.Open) return;
         if (error != null) { panel.SetStatus(error); return; }
-        if (!reverse) barSource = t.Source;
+        if (!reverse) { barSource = t.Source; panel.CanAsk = translator.Other(t.Source) != null; }
         copyText = t.Text;
         panel.SetTranslation(t.Segments, t.Source, reverse ? Tinted.None : Colors(t.Marks, t.Text, Script.Join(t.Segments.Select(x => x.Target))));
         Edited(text, t.Text);
@@ -1260,6 +1263,31 @@ class App : Form
         if (clickedWord != word || !panel.Open) return;
         popup.ShowAt(at, p, word, text, "", true);
         Native.SetWindowPos(popup.Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13);
+    }
+
+    // 떠 있는 번역을 다른 모델로 한 번 더 번역해 함께 보여준다.
+    Action<string> shownAgain; string shownLang = "en"; bool asking;
+    async Task Again()
+    {
+        if (asking || pending || !Showing || settings != null || (!BarMode && (shownAgain == null || shownText.Length == 0))) return;
+        string text = BarMode ? panel.SourceText : shownText, lang = BarMode ? barSource : shownLang, target = cfg.Target;
+        if (text.Length == 0 || (BarMode && panel.HasOther)) return;
+        if (BarMode && !barMixed && AlreadyTarget(new Hit { Text = text })) { target = barSource == cfg.Target ? "en" : barSource; lang = cfg.Target; }   // 한국어로 고쳐 거꾸로 번역한 경우
+        var m = translator.Other(lang == cfg.Target ? target : lang);
+        if (m == null) { Notice.Show("다른 모델이 없습니다", "설정의 [내려받기·위치 변경]에서 다른 번역 모델을 받으면 쓸 수 있습니다."); return; }
+        int my = job, mine = editSeq; asking = true;
+        Func<bool> same = () => my == job && mine == editSeq && Showing && (!BarMode || panel.SourceText == text);
+        Action<string, bool> show = (t, done) => { if (BarMode) panel.SetOther(m.Name, t, done); else shownAgain(m.Name + "\n" + t); };
+        try
+        {
+            show("번역하는 중… (모델을 처음 켤 때는 조금 걸립니다)", false);
+            string result; bool ok = true;
+            try { result = (await translator.TranslateTextAsync(text, lang, target, CancellationToken.None, m)).Text; }
+            catch (EngineException e) { result = e.Message; ok = false; }
+            catch (Exception) { result = "번역하지 못했습니다. 잠시 후 다시 시도하세요."; ok = false; }
+            if (same()) show(result, ok);
+        }
+        finally { asking = false; }
     }
 
     // 준비 중이라는 안내 말고 진짜 오류만 알린다.
@@ -1358,7 +1386,7 @@ class App : Form
         }
         copyText = target; barSource = lang; barMixed = cfg.Target == "ko" && Mixed.HasHangul(source);
         Remember(lang, source, target);
-        if (BarMode) { panel.ShowFor(p, anchor, parts, lang, null, Colors(marks, target, Script.Join(parts.Select(x => x.Target)))); var ignored = Prefetch(); }
+        if (BarMode) { panel.CanAsk = translator.Other(lang) != null; panel.ShowFor(p, anchor, parts, lang, null, Colors(marks, target, Script.Join(parts.Select(x => x.Target)))); var ignored = Prefetch(); }
         else if (PinnedMode) pinned.ShowText(source, "", "", target, Colors(marks, target, target));
         else popup.ShowAt(anchor, p, "", "", target, false, Colors(marks, target, target));
         RaiseOutput();
@@ -1415,7 +1443,7 @@ class App : Form
             // 배경만 움직이고 글자는 그대로일 수 있다. 되풀이해 읽어서 같은 글이 이어질 때만 번역한다.
             if (!video) { video = true; seen = null; misses = 1; readAt = now; }
             done = false; lastPixels = null;
-            if (busy || now < readAt || (now - movedAt).TotalMilliseconds < (BarMode ? cfg.BarDelay * 100 : BubbleDwellMs)) return;
+            if (busy || asking || now < readAt || (now - movedAt).TotalMilliseconds < (BarMode ? cfg.BarDelay * 100 : BubbleDwellMs)) return;
             busy = true;
             try { await Process(p, true); }
             catch (System.ComponentModel.Win32Exception) { }
@@ -1425,7 +1453,7 @@ class App : Form
             return;
         }
         video = false;
-        if (busy || (!done && !motion.Ready)) return;
+        if (busy || asking || (!done && !motion.Ready)) return;
         if (done ? (now - checkedAt).TotalMilliseconds < RecheckMs : (now - movedAt).TotalMilliseconds < (BarMode ? cfg.BarDelay * 100 : BubbleDwellMs)) return;
 
         busy = true;
@@ -1559,6 +1587,7 @@ class App : Form
             copyText = full.Text; barSource = full.Source; barMixed = cfg.Target == "ko" && Mixed.HasHangul(hit.Text);
             Remember(full.Source, hit.Text, full.Text);
             panel.ShowFor(p, anchor, full.Segments, full.Source, null, Colors(full.Marks, full.Text, Script.Join(full.Segments.Select(x => x.Target))));
+            panel.CanAsk = translator.Other(full.Source) != null;
             var ignored = Prefetch();
             return;
         }
@@ -1567,6 +1596,14 @@ class App : Form
         copyText = full.Text; Remember(full.Source, hit.Text, full.Text);
         string sub = word == null ? "" : word.Text;
         bool showHead = sub.Length > 0 && !string.Equals(sub, hit.Word, StringComparison.OrdinalIgnoreCase);
+        string head = showHead ? hit.Word : ""; if (!showHead) sub = "";
+        var tones = Colors(full.Marks, full.Text, full.Text);
+        shownLang = full.Source;
+        shownAgain = more =>
+        {
+            string body = full.Text + "\n\n" + more;
+            if (PinnedMode) pinned.ShowText(hit.Text, head, sub, body, tones); else popup.ShowAt(anchor, p, head, sub, body, false, tones);
+        };
         if (PinnedMode) pinned.ShowText(hit.Text, showHead ? hit.Word : "", showHead ? sub : "", full.Text, Colors(full.Marks, full.Text, full.Text));
         else popup.ShowAt(anchor, p, showHead ? hit.Word : "", showHead ? sub : "", full.Text, false, Colors(full.Marks, full.Text, full.Text));
     }
@@ -1624,7 +1661,7 @@ class App : Form
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("설정…", null, (s, e) => OpenSettings());
-        menu.Items.Add("용어집…", null, (s, e) => OpenSettings(1));
+        menu.Items.Add("번역보조…", null, (s, e) => OpenSettings(1));
         menu.Items.Add("번역 기록…", null, (s, e) => OpenSettings(2));
         menu.Items.Add(new ToolStripSeparator());
         var area = menu.Items.Add("끌어서 번역", null, (s, e) => PickArea());
@@ -1752,7 +1789,7 @@ class App : Form
             if (st >= 0 && st + 1 < args.Length) Settings.FilePath = args[st + 1];
             if (mi >= 0 && mi + 1 < args.Length && args[mi + 1].StartsWith("http://127.0.0.1:")) SetupForm.Mirror = args[mi + 1];
             var cfg = Settings.Load();
-            cfg.FillDefaults(); Glossary.Load(); History.Load();
+            cfg.FillDefaults(); Packs.Load(); History.Load();
             bool direct = m >= 0 && m + 1 < args.Length;
             if (direct) cfg.Mode = args[m + 1];
             AutoStart.Repair();

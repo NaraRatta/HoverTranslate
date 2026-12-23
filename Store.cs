@@ -1,4 +1,4 @@
-﻿// 용어집과 번역 기록. 설정 파일과 같은 폴더에 글자 파일로 저장하고, 밖으로 보내지 않는다.
+﻿// 번역 기록과 자동 실행. 설정 파일과 같은 폴더에 글자 파일로 저장하고, 밖으로 보내지 않는다.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -31,74 +31,6 @@ static class Table
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
-    }
-}
-
-class Term { public string Lang, Target, Source, Meaning; }
-
-static class Glossary
-{
-    public static List<Term> All = new List<Term>();
-    public static int Version;   // 바뀔 때마다 늘어나서, 옛 번역을 다시 쓰지 않게 한다
-    static string FilePath { get { return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Settings.FilePath)), "glossary.txt"); } }
-
-    public static void Load() { All = Table.Load(FilePath).Where(c => c.Length >= 4 && c[2].Length > 0).Select(c => new Term { Lang = c[0], Target = c[1], Source = c[2], Meaning = c[3] }).ToList(); Version++; }
-    static bool Save() { Version++; return Table.Save(FilePath, All.Select(t => Table.Row(t.Lang, t.Target, t.Source, t.Meaning))); }
-
-    // 같은 언어의 같은 낱말이 있으면 바꾼다.
-    public static bool Put(Term t, Term old)
-    {
-        All.RemoveAll(x => x == old || (x.Lang == t.Lang && x.Target == t.Target && string.Equals(x.Source, t.Source, StringComparison.OrdinalIgnoreCase)));
-        All.Add(t);
-        return Save();
-    }
-    public static bool Remove(ICollection<Term> gone) { All.RemoveAll(gone.Contains); return Save(); }
-
-    // 알파벳 낱말은 다른 낱말의 일부가 아닐 때만, 한자와 가나는 들어 있기만 하면 찾은 것으로 본다.
-    static Regex Pattern(string term)
-    {
-        string p = Regex.Replace(Regex.Escape(term), @"(\\ )+", @"\s*");
-        if (Latin(term[0])) p = @"(?<![A-Za-z\u00C0-\u024F0-9])" + p;
-        if (Latin(term[term.Length - 1])) p += @"(?![A-Za-z\u00C0-\u024F0-9])";
-        return new Regex(p, RegexOptions.IgnoreCase);
-    }
-    static bool Latin(char c) { return char.IsLetterOrDigit(c) && c < 0x250; }
-    static bool Asian(string code) { return code == "ja" || code.StartsWith("zh"); }
-
-    // 글에 용어집 낱말이 있으면 그 낱말에 정해 둔 언어. 글자 종류가 다른 언어(중국어 글 속 영어 낱말)로는 바꾸지 않는다.
-    public static string LangOf(string text, string guess, string target, Func<string, bool> on)
-    {
-        bool asian = Script.Ratio(text, Script.Han) + Script.Ratio(text, Script.Kana) >= 0.3;
-        var hit = All.Where(t => t.Target == target && on(t.Lang) && Asian(t.Lang) == asian && Languages.Latin(t.Lang) != asian && Pattern(t.Source).IsMatch(text)).OrderByDescending(t => t.Source.Length).ToList();
-        return hit.Count == 0 || hit.Any(t => t.Lang == guess) ? guess : hit[0].Lang;
-    }
-
-    // 이 글에 쓸 낱말들. 긴 것부터 찾고, 이미 찾은 낱말의 일부는 뺀다.
-    public static List<Term> For(string text, string lang, string target)
-    {
-        var list = new List<Term>(); string rest = text;
-        foreach (var t in All.Where(t => t.Target == target && (t.Lang == lang || (Asian(lang) && Languages.Latin(t.Lang)))).OrderByDescending(t => t.Source.Length))
-        {
-            var p = Pattern(t.Source);
-            if (!p.IsMatch(rest)) continue;
-            rest = p.Replace(rest, "\u0001"); list.Add(t);
-            if (list.Count == 30) break;
-        }
-        return list;
-    }
-
-    public static string Exact(string text, string lang, string target)
-    {
-        string s = text.Trim(" .,:;!?。、！？".ToCharArray());
-        var t = All.FirstOrDefault(x => x.Lang == lang && x.Target == target && string.Equals(x.Source, s, StringComparison.OrdinalIgnoreCase));
-        return t == null ? null : t.Meaning;
-    }
-
-    // 모델이 원문 낱말을 그대로 남겨 두었으면 정해 둔 말로 바꾼다.
-    public static string Enforce(string result, List<Term> used)
-    {
-        foreach (var t in used) { string m = t.Meaning; if (!result.Contains(m)) result = Pattern(t.Source).Replace(result, x => m); }
-        return result;
     }
 }
 

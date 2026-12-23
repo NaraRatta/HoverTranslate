@@ -123,13 +123,14 @@ static class Installed
             var gone = File.ReadAllLines(Path.Combine(dir, List)).Where(n => n.Length > 0).ToList();
             if (all)
             {
-                gone.AddRange(new[] { "settings.txt", "glossary.txt", "history.txt", "error.txt", "glossary.txt.new", "history.txt.new" });
+                gone.AddRange(new[] { "settings.txt", "glossary.txt", "history.txt", "error.txt", "glossary.txt.new", "glossary.txt.old", "history.txt.new" });
+                if (Directory.Exists(Path.Combine(dir, "packs"))) gone.AddRange(new[] { "*.txt", "*.list", "*.new" }.SelectMany(p => Directory.GetFiles(Path.Combine(dir, "packs"), p)).Select(f => "packs\\" + Path.GetFileName(f)));
                 if (Directory.Exists(Path.Combine(dir, "engine")))
                     gone.AddRange(new[] { "*.gguf", "*.gguf.part", "ggml*.dll", "llama*.dll", "llama*.zip*", "llama-server.exe", "libomp.dll", "mtmd.dll", "LICENSE*", "GEMMA-NOTICE.txt" }.SelectMany(p => Directory.GetFiles(Path.Combine(dir, "engine"), p)).Select(f => "engine\\" + Path.GetFileName(f)));
             }
             foreach (var n in gone) { string f = Inside(dir, n); if (f != null) Retry(() => File.Delete(f)); }
             File.Delete(Path.Combine(dir, List));
-            foreach (var d in new[] { Path.Combine(dir, "ocr"), Path.Combine(dir, "engine"), dir }) if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
+            foreach (var d in new[] { Path.Combine(dir, "ocr"), Path.Combine(dir, "basic"), Path.Combine(dir, "packs"), Path.Combine(dir, "engine"), dir }) if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
             if (all && models.Length > 0 && !Same(models, Path.Combine(dir, "engine")) && Directory.Exists(models)) left = models;
             RemoveShortcut(StartLink, dir); RemoveShortcut(DesktopLink, dir);
             using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))

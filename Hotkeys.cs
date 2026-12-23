@@ -35,8 +35,8 @@ class Hotkey
 // Windows는 좌우 Ctrl을 구별해 등록해 주지 않는다. 그래서 오른쪽 Ctrl을 누르고 있는 동안에만 등록해, 왼쪽 Ctrl 조합은 쓰던 프로그램으로 그대로 가게 한다.
 class Hotkeys : NativeWindow, IDisposable
 {
-    public static readonly string[] Actions = { "compose", "area", "toggle", "copy" };
-    public static readonly string[] Names = { "입력 번역 창 열기", "끌어서 번역", "번역 켜기/끄기", "마지막 번역 복사" };
+    public static readonly string[] Actions = { "compose", "area", "toggle", "copy", "again" };
+    public static readonly string[] Names = { "입력 번역 창 열기", "끌어서 번역", "번역 켜기/끄기", "마지막 번역 복사", "다른 모델로 번역" };
     Dictionary<string, Hotkey> keys = new Dictionary<string, Hotkey>();
     readonly HashSet<int> live = new HashSet<int>();
     bool held, on;
@@ -150,7 +150,7 @@ class HotkeyForm : Form
     {
         Func<float, int> S = v => (int)(v * s);
         Text = "단축키"; Icon = icon; AutoScaleMode = AutoScaleMode.None; BackColor = Color.White; Font = new Font("Malgun Gothic", 13 * s, GraphicsUnit.Pixel);
-        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(S(520), S(306));
+        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(S(520), S(347));
         Controls.Add(new Label { Text = "칸을 누르고 쓰고 싶은 키를 그대로 누르세요.\n눌러도 바뀌지 않으면 다른 프로그램이 이미 쓰는 키입니다.", ForeColor = Color.FromArgb(95, 99, 104), Bounds = new Rectangle(S(20), S(12), S(480), S(38)) });
         for (int i = 0; i < boxes.Length; i++)
         {
@@ -163,9 +163,9 @@ class HotkeyForm : Form
             x.Click += (o, e) => Choose(n, null);
             Controls.Add(b); Controls.Add(x);
         }
-        note.ForeColor = Color.FromArgb(197, 57, 41); note.Bounds = new Rectangle(S(20), S(218), S(480), S(38)); Controls.Add(note);
-        var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(26, 115, 232), ForeColor = Color.White, Bounds = new Rectangle(S(306), S(262), S(94), S(32)) };
-        var no = new Button { Text = "취소", DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(S(406), S(262), S(94), S(32)) };
+        note.ForeColor = Color.FromArgb(197, 57, 41); note.Bounds = new Rectangle(S(20), S(259), S(480), S(38)); Controls.Add(note);
+        var ok = new Button { Text = "확인", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(26, 115, 232), ForeColor = Color.White, Bounds = new Rectangle(S(306), S(303), S(94), S(32)) };
+        var no = new Button { Text = "취소", DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, Bounds = new Rectangle(S(406), S(303), S(94), S(32)) };
         Controls.Add(ok); Controls.Add(no); CancelButton = no; ActiveControl = ok;
     }
 

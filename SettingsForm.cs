@@ -231,7 +231,7 @@ class SettingsForm : Form
         
         // ---- 위쪽 탭 ----
         AddTab("설정", main);
-        AddTab("용어집", new GlossaryPage(draft, s));
+        AddTab("번역보조", new PackPage(draft, s));
         AddTab("번역 기록", new HistoryPage(draft, s, on => { applied.KeepHistory = on; if (Saved != null) Saved(applied.Copy()); }));
         AddTab("번역하지 않을 앱", new SkipPage(draft, s, () => { applied.Skip = new HashSet<string>(draft.Skip); if (Saved != null) Saved(applied.Copy()); }));
         Controls.Add(new Panel { BackColor = Color.FromArgb(218, 220, 224), Bounds = new Rectangle(0, S(39), S(960), 1) });

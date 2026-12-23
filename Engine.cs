@@ -63,6 +63,8 @@ class ModelEngine
     int waiting;
 
     public bool Busy { get { return waiting > 0; } }
+    public bool Ready { get { return ready; } }
+    public bool Failed { get { return failure != null; } }
 
     public ModelEngine(ModelInfo model, string dir, Action<Process> adopt)
     {
@@ -132,7 +134,7 @@ class ModelEngine
             Lang a = Languages.Get(lang), b = Languages.Get(target);
             string head = "You are a professional " + a.English + " (" + a.GemmaCode + ") to " + b.English + " (" + b.GemmaCode + ") translator. ";
             if (context != null) return head + "The word \"" + text + "\" appears in this " + a.English + " text: \"" + context + "\"\nProduce only the " + b.English + " dictionary meaning of the single word \"" + text + "\" as used there, without translating the whole text and without any explanations.";
-            return head + "Your goal is to accurately convey the meaning and nuances of the original " + a.English + " text while adhering to " + b.English + " grammar, vocabulary, and cultural sensitivities." + (terms.Count == 0 ? "" : " Always use these fixed translations: " + string.Join("; ", terms.Select(t => "\"" + t.Source + "\" = \"" + t.Meaning + "\"")) + ".") + "\nProduce only the " + b.English + " translation, without any additional explanations or commentary. Please translate the following " + a.English + " text into " + b.English + ":\n\n\n" + text;
+            return head + "Your goal is to accurately convey the meaning and nuances of the original " + a.English + " text while adhering to " + b.English + " grammar, vocabulary, and cultural sensitivities." + (terms.Count == 0 ? "" : " Always use these fixed translations: " + string.Join("; ", terms.Select(t => "\"" + t.Source + "\" = \"" + t.Meaning + "\"")) + ".") + (terms.Any(t => t.From.Chat) ? " The text is a casual chat message between gamers, so use natural casual " + b.English + " chat style." : "") + "\nProduce only the " + b.English + " translation, without any additional explanations or commentary. Please translate the following " + a.English + " text into " + b.English + ":\n\n\n" + text;
         }
         string to = target == "ko" ? "韩语" : target == "ja" ? "日语" : target.StartsWith("zh") ? "中文" : target == "en" ? "英语" : Languages.Get(target).English;
         if (context != null) return "【背景信息】\n" + context + "\n\n请结合背景信息将以下文本翻译为" + to + "。\n\n【待翻译文本】\n" + text;
@@ -195,10 +197,29 @@ class Translator : IDisposable
         dir = cfg.ModelDir;
         var need = Languages.All.Where(l => l.Code != cfg.Target && cfg.IsOn(l.Code)).Select(l => ModelFor(l.Code)).Where(m => m != null).Distinct().ToList();
         foreach (var id in engines.Keys.Where(k => !need.Any(m => m.Id == k)).ToList()) { engines[id].Stop(); engines.Remove(id); }
+        if (extra != null && need.Contains(extra.Model)) StopExtra();
         foreach (var m in need) if (!engines.ContainsKey(m.Id)) engines[m.Id] = new ModelEngine(m, dir, p => AssignProcessToJobObject(job, p.Handle));
     }
 
-    public void StopAll() { foreach (var e in engines.Values) e.Stop(); engines.Clear(); }
+    // 평소에 쓰지 않는 모델로 한 번 더 번역해 볼 때만 잠깐 켠다. 3분 동안 다시 쓰지 않으면 꺼서 메모리를 돌려준다.
+    ModelEngine extra; DateTime extraAt;
+    async Task<ModelEngine> Extra(ModelInfo m, CancellationToken stop)
+    {
+        if (extra != null && (extra.Model != m || extra.Failed)) StopExtra();
+        if (extra == null) extra = new ModelEngine(m, dir, p => AssignProcessToJobObject(job, p.Handle));
+        var e = extra; var at = extraAt = DateTime.UtcNow;
+        while (!e.Ready && !e.Failed && e == extra) await Task.Delay(150, stop);
+        if (e != extra) throw new OperationCanceledException();
+        var ignored = Rest(at);
+        return e;
+    }
+    async Task Rest(DateTime at) { await Task.Delay(TimeSpan.FromMinutes(3)); if (at == extraAt) StopExtra(); }
+    void StopExtra() { if (extra != null) extra.Stop(); extra = null; }
+
+    // 이 언어에 쓰지 않는, 받아 둔 다른 모델. 없으면 null
+    public ModelInfo Other(string lang) { var now = ModelFor(lang); return ModelInfo.All.FirstOrDefault(m => m != now && m.InstalledIn(cfg.ModelDir)); }
+
+    public void StopAll() { StopExtra(); foreach (var e in engines.Values) e.Stop(); engines.Clear(); }
 
     // 고른 모델이 아직 없으면 있는 모델로 대신한다.
     ModelInfo ModelFor(string lang)
@@ -208,7 +229,7 @@ class Translator : IDisposable
     }
 
     // 글 전체 번역. 한국어로 옮길 때 섞여 있는 한국어와 링크는 그대로 둔다.
-    public async Task<Translation> TranslateTextAsync(string text, string lang, string target, CancellationToken stop = default(CancellationToken))
+    public async Task<Translation> TranslateTextAsync(string text, string lang, string target, CancellationToken stop = default(CancellationToken), ModelInfo force = null)
     {
         bool mixed = target == "ko" && lang != "ko" && Mixed.HasHangul(text);
         if (!mixed && target == cfg.Target)
@@ -225,7 +246,7 @@ class Translator : IDisposable
                 var all = new Translation { Source = lang, Main = groups.GroupBy(g => g.Key).OrderByDescending(g => g.Sum(x => LangMarks.Weight(x.Value))).First().Key };
                 foreach (var g in groups)
                 {
-                    var part = await TranslateTextAsync(g.Value, g.Key, target, stop);
+                    var part = await TranslateTextAsync(g.Value, g.Key, target, stop, force);
                     if (all.Text.Length > 0) all.Text += " ";
                     if (g.Key != all.Main) all.Marks.Add(new Mark { At = all.Text.Length, Len = part.Text.Length, Lang = g.Key });
                     all.Text += part.Text; all.Segments.AddRange(part.Segments);
@@ -233,8 +254,8 @@ class Translator : IDisposable
                 return all;
             }
         }
-        if (!mixed && !Mixed.HasLink(text)) return await TranslateAsync(text, lang, target, null, stop);
-        Func<string, Task<string>> one = async x => (await TranslateAsync(x, lang, target, null, stop)).Text;
+        if (!mixed && !Mixed.HasLink(text)) return await TranslateAsync(text, lang, target, null, stop, force);
+        Func<string, Task<string>> one = async x => (await TranslateAsync(x, lang, target, null, stop, force)).Text;
         var done = new List<Mark>();
         string result = mixed ? await Mixed.TranslateForeign(text, one, done) : await Mixed.TranslateAroundLinks(text, one);
         var t = new Translation { Text = result, Source = lang, Main = lang, Segments = Pair(text, result) };
@@ -264,9 +285,9 @@ class Translator : IDisposable
     }
 
     // context: 단어 뜻을 물을 때 그 단어가 든 글
-    public async Task<Translation> TranslateAsync(string text, string lang, string target, string context = null, CancellationToken stop = default(CancellationToken))
+    public async Task<Translation> TranslateAsync(string text, string lang, string target, string context = null, CancellationToken stop = default(CancellationToken), ModelInfo force = null)
     {
-        var model = ModelFor(lang == cfg.Target ? target : lang);   // 거꾸로 옮길 때는 상대 언어의 모델을 쓴다
+        var model = force ?? ModelFor(lang == cfg.Target ? target : lang);   // 거꾸로 옮길 때는 상대 언어의 모델을 쓴다
         if (model == null) throw new EngineException("번역 모델이 없습니다. 설정에서 내려받아 주세요.");
         string id = Glossary.Version + "\n" + model.Id + "\n" + lang + "\n" + target + "\n" + text + "\n" + context;
         Translation t;
@@ -278,7 +299,7 @@ class Translator : IDisposable
         else
         {
             ModelEngine e;
-            if (!engines.TryGetValue(model.Id, out e)) e = engines.Values.FirstOrDefault();
+            if (!engines.TryGetValue(model.Id, out e)) e = force != null ? await Extra(force, stop) : engines.Values.FirstOrDefault();
             if (e == null) throw new EngineException("번역 엔진이 꺼져 있습니다. 설정에서 언어를 켜 주세요.");
             var terms = context == null ? Glossary.For(text, lang, target) : new List<Term>();
             t = new Translation { Text = Glossary.Enforce(await e.TranslateAsync(text, lang, target, context, terms, stop), terms) };
