@@ -61,8 +61,8 @@ class BarPanel : Form
 
     readonly bool capturable;
     readonly Timer anim = new Timer { Interval = 15 }, typing = new Timer { Interval = 600 };
-    readonly TextBox srcBox = Ready(new TextBox { Multiline = true }, Color.FromArgb(210, 214, 220));
-    readonly RichTextBox dstBox = Ready(new RichTextBox { ScrollBars = RichTextBoxScrollBars.None, DetectUrls = false, ShortcutsEnabled = true }, Color.White);   // 언어별로 색을 나눠 보인다
+    readonly LineBox srcBox = Ready(Color.FromArgb(210, 214, 220));
+    readonly LineBox dstBox = Ready(Color.White);   // 언어별로 색을 나눠 보인다
     List<Tint> tints = Tinted.None;
     List<Segment> segs = new List<Segment>();
     string compact = "", compactSource = "", lang = "auto", status = Hint;
@@ -73,7 +73,7 @@ class BarPanel : Form
     Rectangle screen;
     Bitmap bar; int barH;
     float curH, curShift, goalH, goalShift;
-    int contentH, sourceH, cardX, cardW;
+    int contentH, sourceH, compactFull, compactView, cardX, cardW;
     IntPtr before;                // 패널이 뜨기 전에 쓰던 창
     Point pressed;
 
@@ -102,32 +102,47 @@ class BarPanel : Form
         srcBox.TextChanged += (s, e) =>
         {
             if (filling) return;
+            Refit();
             segs = new List<Segment>(); lang = "auto";
             if (WordClicked != null) WordClicked(null, Rectangle.Empty);
             typing.Stop(); typing.Start();
         };
-        dstBox.TextChanged += (s, e) => { if (filling) return; if (RowChosen != null) RowChosen(dstBox.Text); if (TargetEdited != null) TargetEdited(); };
+        dstBox.TextChanged += (s, e) => { if (filling) return; Refit(); if (RowChosen != null) RowChosen(dstBox.Text); if (TargetEdited != null) TargetEdited(); };
         srcBox.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left && srcBox.SelectionLength == 0) ClickSource(e.Location); };
+        srcBox.Scrolled += () => Invalidate(); dstBox.Scrolled += () => Invalidate();
         Deactivate += (s, e) => { if (Open && Expanded) Dismiss(); };
     }
 
-    static T Ready<T>(T b, Color fore) where T : TextBoxBase
+    static LineBox Ready(Color fore)
     {
-        b.BorderStyle = BorderStyle.None; b.BackColor = Field; b.ForeColor = fore; b.HideSelection = false; b.Visible = false;
-        b.MouseWheel += (s, e) =>
+        var b = new LineBox { BackColor = Field, ForeColor = fore, Visible = false };
+        b.KeyDown += (s, e) =>
         {
-            Native.SendMessage(b.Handle, 0xB6, IntPtr.Zero, (IntPtr)(-Math.Sign(e.Delta)));   // EM_LINESCROLL
-            ((HandledMouseEventArgs)e).Handled = true;
-        };
-        b.KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.A) { b.SelectAll(); e.SuppressKeyPress = true; } };
-        // 붙여넣을 때 다른 프로그램의 글꼴이나 그림이 따라오지 않게 한다.
-        if (b is RichTextBox) b.KeyDown += (s, e) =>
-        {
+            if (e.Control && e.KeyCode == Keys.A) { b.SelectAll(); e.SuppressKeyPress = true; }
+            // 붙여넣을 때 다른 프로그램의 글꼴이나 그림이 따라오지 않게 한다.
             if (!(e.Control && e.KeyCode == Keys.V) && !(e.Shift && e.KeyCode == Keys.Insert)) return;
             e.SuppressKeyPress = true;
-            try { if (Clipboard.ContainsText()) ((RichTextBox)(object)b).SelectedText = Clipboard.GetText(); } catch (System.Runtime.InteropServices.ExternalException) { }
+            try { if (Clipboard.ContainsText()) b.SelectedText = Clipboard.GetText(); } catch (System.Runtime.InteropServices.ExternalException) { }
         };
         return b;
+    }
+
+    // 글상자 밖(여백, 안내문)에서 굴려도 번역이 넘어간다.
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Expanded) (e.Y < srcBox.Bottom + S(6) ? srcBox : dstBox).Wheel(e.Delta);
+    }
+
+    // 글을 고치는 동안에도 줄 수에 맞춰 창이 커지고 작아진다.
+    void Refit() { if (Open && Expanded) { Arrange(); anim.Start(); } }
+
+    // 내용이 더 있을 때만 오른쪽에 옅게 보이는 스크롤 표시
+    void DrawThumb(Graphics g, int x, int y, int h, int full, int offset)
+    {
+        if (full <= h) return;
+        int w = Math.Max(3, S(4)), size = Math.Max(S(12), h * h / full), at = y + (int)((long)(h - size) * Math.Min(offset, full - h) / (full - h));
+        using (var b = new SolidBrush(Color.FromArgb(58, 61, 66))) g.FillRectangle(b, x, y, w, h);
+        using (var b = new SolidBrush(Color.FromArgb(128, 134, 141))) g.FillRectangle(b, x, at, w, size);
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -226,9 +241,9 @@ class BarPanel : Form
         compact = Script.Join(segs.Select(s => s.Target));
         compactSource = Script.Join(segs.Select(s => s.Source));
         filling = true;
-        if (sourceToo) srcBox.Text = compactSource;
+        if (sourceToo) { srcBox.Text = compactSource; srcBox.Even(); }
         dstBox.Text = compact;
-        Dye(dstBox, tints);
+        Dye(dstBox, tints); dstBox.Even();
         filling = false;
     }
 
@@ -297,13 +312,21 @@ class BarPanel : Form
         if (!Expanded)
         {
             sourceH = compactSource.Length > 0 ? one : 0;
-            contentH = S(5) + sourceH + Math.Min(Tinted.Measure(compact, dstFont, w, Wrap | TextFormatFlags.TextBoxControl, tints).Height, two * 2) + S(6);
+            compactFull = Tinted.Measure(compact, dstFont, w - S(12), Wrap | TextFormatFlags.TextBoxControl, tints).Height;
+            compactView = Math.Min(compactFull, two * LineBox.MaxRows);
+            contentH = S(5) + sourceH + compactView + S(6);
         }
         else
         {
-            int x = cardX + S(12), y = S(9), sh = Math.Min(Measure(srcBox.Text, srcFont, w - S(14)), one * 3), dh = Math.Min(Measure(dstBox.Text, dstFont, w - S(14)), two * 4);
-            srcBox.Bounds = new Rectangle(x + S(6), y, w - S(12), sh); y += sh + S(12);
-            dstBox.Bounds = new Rectangle(x + S(6), y, w - S(12), dh); y += dh + S(8);
+            int x = cardX + S(12), y = S(9);
+            foreach (var box in new[] { srcBox, dstBox })
+            {
+                // 폭을 먼저 정해야 몇 줄인지 알 수 있다. 오른쪽은 스크롤 표시 자리로 비워 둔다.
+                if (box.Width != w - S(18)) box.Width = w - S(18);
+                box.Bounds = new Rectangle(x + S(6), y, w - S(18), Math.Min(box.Rows, LineBox.MaxRows) * box.RowHeight);
+                box.Snap();
+                y += box.Height + (box == srcBox ? S(12) : S(8));
+            }
             contentH = y + S(17);
         }
         goalShift = barH / 2;
@@ -357,12 +380,14 @@ class BarPanel : Form
         {
             const TextFormatFlags mid = Wrap | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl;
             if (sourceH > 0) TextRenderer.DrawText(g, compactSource, srcFont, new Rectangle(x, S(5), w, sourceH), Dim, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
-            Tinted.Draw(g, compact, dstFont, new Rectangle(x, S(5) + sourceH, w, contentH - S(11) - sourceH), Color.White, mid, tints);
+            Tinted.Draw(g, compact, dstFont, new Rectangle(x + S(6), S(5) + sourceH, w - S(12), compactView), Color.White, mid, tints);
+            DrawThumb(g, x + w - S(4), S(5) + sourceH, compactView, compactFull, 0);
         }
         else
         {
             using (var b = new SolidBrush(Field))
-                foreach (var box in new Control[] { srcBox, dstBox }) { var r = box.Bounds; r.Inflate(S(6), S(4)); g.FillRectangle(b, r); }
+                foreach (var box in new[] { srcBox, dstBox }) g.FillRectangle(b, box.Left - S(6), box.Top - S(4), box.Width + S(18), box.Height + S(8));
+            foreach (var box in new[] { srcBox, dstBox }) DrawThumb(g, box.Right + S(5), box.Top, box.Height, box.FullHeight, box.Offset);
             TextRenderer.DrawText(g, status, hintFont, new Rectangle(x, contentH - S(18), w, S(16)), Color.FromArgb(154, 160, 166), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
         using (var p = new Pen(Color.FromArgb(95, 99, 104))) g.DrawLines(p, new[] { new Point(card.Left, card.Bottom), new Point(card.Left, 0), new Point(card.Right - 1, 0), new Point(card.Right - 1, card.Bottom) });
@@ -380,7 +405,7 @@ class BarPanel : Form
             int a = text.IndexOf(s.Source, from, StringComparison.Ordinal), b = dstBox.Text.IndexOf(s.Target, to, StringComparison.Ordinal);
             if (a < 0 || b < 0) break;
             from = a + s.Source.Length; to = b + s.Target.Length;
-            if (i >= a && i < from) { dstBox.Select(b, s.Target.Length); if (RowChosen != null) RowChosen(s.Target); break; }
+            if (i >= a && i < from) { dstBox.Select(b, s.Target.Length); dstBox.Snap(); if (RowChosen != null) RowChosen(s.Target); break; }
         }
         foreach (var t in Tokenizer.Split(text, lang == "auto" ? "en" : lang))
         {

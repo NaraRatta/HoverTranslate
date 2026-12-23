@@ -1001,6 +1001,7 @@ class App : Form
     Point last; DateTime movedAt = DateTime.UtcNow, checkedAt;
     bool done;
     byte[] lastPixels;
+    readonly MotionGuard motion = new MotionGuard(); bool video;   // 움직이는 화면 위라서 쉬는 중
     string shownText = "", shownWord = "", copyText = "";
     Rectangle anchor;
 
@@ -1396,7 +1397,16 @@ class App : Form
             if (!keep.Contains(p)) { seq++; LeaveText(); }
             return;
         }
-        if (busy) return;
+        try { motion.Watch(last, Native.ScaleAt(p), now, done); }
+        catch (System.ComponentModel.Win32Exception) { return; }   // 잠금 화면 등 캡처할 수 없는 순간
+        if (motion.Moving)
+        {
+            if (!video) { video = true; seq++; LeaveText(); }
+            done = false; lastPixels = null;
+            return;
+        }
+        video = false;
+        if (busy || (!done && !motion.Ready)) return;
         if (done ? (now - checkedAt).TotalMilliseconds < RecheckMs : (now - movedAt).TotalMilliseconds < (BarMode ? cfg.BarDelay * 100 : BubbleDwellMs)) return;
 
         busy = true;
@@ -1419,11 +1429,11 @@ class App : Form
         int my = seq;
         var region = Reader.RegionAt(p, Native.ScaleAt(p));
         if (region.Width < 8 || region.Height < 8 || (BarMode && Native.OnTaskbar(p))) return;
-        Hit hit;
+        Hit hit; byte[] px;
         using (var shot = Reader.Capture(region))
         {
             // 스크롤 등으로 화면이 바뀐 경우에만 다시 읽는다.
-            var px = Reader.Pixels(shot);
+            px = Reader.Pixels(shot);
             if (lastPixels != null && px.SequenceEqual(lastPixels)) return;
             lastPixels = px;
             var tall = Reader.RegionAt(p, Native.ScaleAt(p), 1500);
@@ -1446,6 +1456,11 @@ class App : Form
             }
         }
         if (my != seq) return;
+        // 읽는 사이에 글자가 있던 화면이 바뀌었으면 틀린 글이니 버리고, 멈춘 뒤에 다시 읽는다.
+        var spot = hit == null ? Rectangle.Empty : Rectangle.Intersect(hit.Bounds, region);
+        if (spot.Width >= 8 && spot.Height >= 8)
+            using (var fresh = Reader.Capture(spot))
+                if (MotionGuard.Changed(px, region.Width, new Point(spot.X - region.X, spot.Y - region.Y), Reader.Pixels(fresh), spot.Width, spot.Size)) { motion.Mark(DateTime.UtcNow); done = false; lastPixels = null; return; }
         if (hit == null || (hit.Text.Count(char.IsLetter) < 2 && !hit.Text.Any(Script.Han)) || OnHangul(hit) || !Prepare(hit)) { LeaveText(); return; }
         if (hit.Text == shownText && (pending || ((BarMode || hit.Word == shownWord) && Showing))) return;
         // 같은 글을 다시 읽어 한두 글자만 다르면, 하던 번역은 계속하고 떠 있는 결과는 새 결과가 나올 때까지 둔다.
