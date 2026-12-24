@@ -222,7 +222,7 @@ class LibraryForm : Form
         catch (Exception) { error = "받지 못했습니다. 인터넷 연결을 확인하고 다시 해 보세요."; }
         busy = false; if (got != null) Last = got;
         if (IsDisposed || stop.IsCancellationRequested) return;
-        Fill(i); note.Text = error ?? "'" + got.Name + "'을(를) " + (old == null ? "받아서 켰습니다. 바로 적용됩니다." : "새 내용으로 바꿨습니다.");
+        Fill(i); note.Text = error ?? "'" + got.Name + "'을(를) " + (old == null ? got.On ? "받아서 켰습니다. 바로 적용됩니다." : "받았습니다. " + Packs.Limit : "새 내용으로 바꿨습니다.");
     }
 
     protected override void Dispose(bool disposing) { if (disposing) typing.Dispose(); base.Dispose(disposing); }

@@ -55,13 +55,13 @@ class PackPage : Page
     {
         this.cfg = cfg;
         L("번역보조", F(16, true), Ink, 20, 14, 300, 26);
-        L("파일 하나에 낱말을 여러 개 적어 두고, 체크해서 켜고 끕니다. 켠 파일의 낱말이 글에 있으면 적어 둔 말로 번역합니다.", F(12), Grey, 20, 42, 900, 18);
+        L("파일 하나에 낱말을 여러 개 적어 두고, 체크해서 켜고 끕니다. (한꺼번에 " + Packs.MaxOn + "개까지) 켠 파일의 낱말이 글에 있으면 적어 둔 말로 번역합니다.", F(12), Grey, 20, 42, 900, 18);
         list = Table("번역보조 목록", 20, 72, 334, 436, "이름", 206, "낱말", 54, "종류", 52);
         list.CheckBoxes = true;
         var fresh = B("새로 만들기", true, 20, 518, 106, 32); var import = B("가져오기…", false, 134, 518, 106, 32);
         export = B("내보내기…", false, 248, 518, 106, 32); remove = B("삭제", false, 20, 558, 106, 32); var folder = B("폴더 열기", false, 134, 558, 106, 32); var more = B("더 받기…", true, 248, 558, 106, 32);
         head = L("", F(14, true), Ink, 370, 72, 570, 24); head.AutoEllipsis = true;
-        editor = new TextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false, MaxLength = 1 << 19, BackColor = Color.White, Font = F(14), AccessibleName = "묶음 내용", Bounds = new Rectangle(S(370), S(100), S(570), S(408)) };
+        editor = new TextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false, MaxLength = Packs.MaxBytes, BackColor = Color.White, Font = F(14), AccessibleName = "묶음 내용", Bounds = new Rectangle(S(370), S(100), S(570), S(408)) };
         Controls.Add(editor);
         langs = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(S(370), S(520), S(170), S(28)), AccessibleName = "언어 줄 넣기" };
         langs.Items.Add("언어 줄 넣기…"); langs.Items.Add("중국어");
@@ -108,6 +108,11 @@ class PackPage : Page
             editor.Focus(); editor.Select(at, 0); editor.ScrollToCaret();
         };
         list.ItemSelectionChanged += (o, e) => { if (!filling && e.IsSelected) { Flush(); Show((Pack)e.Item.Tag); } };
+        list.ItemCheck += (o, e) =>
+        {
+            if (filling || e.NewValue != CheckState.Checked || ((Pack)list.Items[e.Index].Tag).On || !Packs.Full) return;
+            e.NewValue = e.CurrentValue; Say("묶음은 한꺼번에 " + Packs.MaxOn + "개까지 켤 수 있습니다. 쓰지 않는 묶음을 먼저 꺼 주세요.");
+        };
         list.ItemChecked += (o, e) =>
         {
             if (filling) return;
@@ -135,18 +140,18 @@ class PackPage : Page
     {
         Flush(); var p = Packs.Create(text);
         if (p == null) { Say("앱 폴더에 저장하지 못했습니다. 폴더에 쓸 수 있는지 확인해 주세요."); return; }
-        Fill(p); Say("만들었습니다. 고치면 저절로 저장됩니다. '이름:' 줄에서 이름을 바꿀 수 있습니다.");
+        Fill(p); Say((p.On ? "만들었습니다. " : "만들었습니다. " + Packs.Limit + " ") + "고치면 저절로 저장됩니다. '이름:' 줄에서 이름을 바꿀 수 있습니다.");
         editor.Focus(); editor.Select(editor.TextLength, 0);
     }
 
     public void Import(string[] files)
     {
-        Flush(); Pack last = null; int count = 0; var bad = new List<string>();
+        Flush(); Pack last = null; int count = 0, off = 0; var bad = new List<string>();
         foreach (var f in files)
-            try { last = Packs.Import(f); count++; }
+            try { last = Packs.Import(f); count++; if (!last.On) off++; }
             catch (Exception x) { if (!(x is IOException || x is InvalidDataException || x is UnauthorizedAccessException)) throw; bad.Add(Path.GetFileName(f) + ": " + x.Message); }
         if (last != null) Fill(last);
-        Say((count > 0 ? count + "개를 가져와 켰습니다. " : "") + string.Join("\n", bad.Take(2)));
+        Say((count > 0 ? count + (off == 0 ? "개를 가져와 켰습니다. " : "개를 가져왔습니다. " + Packs.Limit + " ") : "") + string.Join("\n", bad.Take(2)));
     }
 
     void Fill(Pack select)

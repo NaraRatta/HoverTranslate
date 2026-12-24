@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 class Term
 {
     public string Lang, Target, Source, Meaning; public bool Alone; public Pack From;
-    Regex pattern;
+    Regex pattern; string key;
 
     // 알파벳 낱말은 다른 낱말의 일부가 아닐 때만, 한자와 가나는 들어 있기만 하면 찾은 것으로 본다. 따옴표로 묶은 말(Alone)은 앞뒤에 다른 글자가 없어야 한다.
     public Regex Pattern
@@ -31,6 +31,13 @@ class Term
         }
     }
     static bool Latin(char c) { return char.IsLetterOrDigit(c) && c < 0x250; }
+
+    // 글에 이 낱말이 있는지. 낱말에서 모양이 바뀌지 않는 가장 긴 토막이 없으면 바로 넘어가서, 낱말이 수만 개여도 정규식은 몇 개만 만든다.
+    public bool In(string text)
+    {
+        if (key == null) key = Source.Split(' ', '-', 'ー').OrderByDescending(x => x.Length).First();
+        return text.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0 && Pattern.IsMatch(text);
+    }
 }
 
 class Pack
@@ -99,7 +106,10 @@ class Pack
 
 static class Packs
 {
-    public const int MaxTerms = 5000, MaxBytes = 1 << 20;
+    // 받아 두는 묶음 수에는 제한이 없고, 한꺼번에 켜는 수만 제한한다.
+    public const int MaxOn = 5, MaxTerms = 20000, MaxBytes = 4 << 20;
+    public static string Limit { get { return "이미 " + MaxOn + "개를 켜 두어서 꺼 두었습니다. 쓰려면 다른 묶음을 끄고 켜 주세요."; } }
+    public static bool Full { get { return All.Count(p => p.On) >= MaxOn; } }
     public static List<Pack> All = new List<Pack>();
     static string Home { get { return Path.GetDirectoryName(Path.GetFullPath(Settings.FilePath)); } }
     public static string Dir { get { return Path.Combine(Home, "packs"); } }
@@ -110,7 +120,7 @@ static class Packs
     // 메모장에서 옛 방식(ANSI)으로 저장한 파일도 읽는다.
     public static string Read(string file)
     {
-        if (new FileInfo(file).Length > MaxBytes) throw new InvalidDataException("파일이 너무 큽니다. 1MB까지 됩니다.");
+        if (new FileInfo(file).Length > MaxBytes) throw new InvalidDataException("파일이 너무 큽니다. 4MB까지 됩니다.");
         var b = File.ReadAllBytes(file);
         if (b.Length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) return (b[0] == 0xFF ? Encoding.Unicode : Encoding.BigEndianUnicode).GetString(b, 2, b.Length - 2);
         try { return new UTF8Encoding(false, true).GetString(b).TrimStart('\uFEFF'); }
@@ -138,7 +148,11 @@ static class Packs
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
-        All = list; Glossary.Rebuild();
+        // 너무 많이 켜져 있으면 지금까지 켜 두었던 것을 먼저 남기고 나머지는 끈다.
+        var extra = list.Where(p => p.On).OrderBy(p => All.Any(x => x.On && x.Id == p.Id) ? 0 : 1).Skip(MaxOn).ToList();
+        foreach (var p in extra) p.On = false;
+        All = list; if (extra.Count > 0) SaveOff();
+        Glossary.Rebuild();
     }
 
     // 예전 용어집(glossary.txt)을 묶음 파일로 옮긴다. 원래 파일은 이름만 바꿔 남겨 둔다.
@@ -168,7 +182,7 @@ static class Packs
         return Table.Save(file, text.Replace("\r", "").TrimEnd('\n').Split('\n'));
     }
 
-    // 새 묶음 파일을 만든다. 쓸 수 없으면 null
+    // 새 묶음 파일을 만든다. 이미 켤 수 있는 만큼 켜 두었으면 꺼진 채로 만든다. 쓸 수 없으면 null
     public static Pack Create(string text, bool loaded = true)
     {
         var p = Pack.Parse(text, "새 묶음");
@@ -177,7 +191,7 @@ static class Packs
         string file = Path.Combine(Dir, name + ".txt");
         for (int i = 2; File.Exists(file); i++) file = Path.Combine(Dir, name + " (" + i + ").txt");
         if (!Write(file, text)) return null;
-        p.FilePath = file; p.Id = Path.GetFileName(file); p.On = true;
+        p.FilePath = file; p.Id = Path.GetFileName(file); p.On = !Full;
         All.Insert(All.Count(x => !x.Basic), p); if (loaded) { SaveOff(); SaveGot(); } Glossary.Rebuild();
         return p;
     }
@@ -197,7 +211,7 @@ static class Packs
         All.Remove(p); SaveOff(); SaveGot(); Glossary.Rebuild(); return true;
     }
 
-    public static bool Turn(Pack p, bool on) { p.On = on; Glossary.Rebuild(); return SaveOff(); }
+    public static bool Turn(Pack p, bool on) { if (on && !p.On && Full) return false; p.On = on; Glossary.Rebuild(); return SaveOff(); }
     static bool SaveOff() { return Write(OffList, string.Join("\n", All.Where(p => !p.On).Select(p => p.Id))); }
 
     static bool SaveGot() { return Write(GotList, string.Join("\n", All.Where(p => p.From != null).Select(p => Table.Row(p.Id, p.From, p.FromMark)))); }
@@ -253,7 +267,7 @@ static class Glossary
     public static string LangOf(string text, string guess, string target, Func<string, bool> on)
     {
         bool asian = Script.Ratio(text, Script.Han) + Script.Ratio(text, Script.Kana) >= 0.3;
-        var hit = All.Where(t => !t.From.Basic && t.From.From == null && t.Target == target && on(t.Lang) && Asian(t.Lang) == asian && Languages.Latin(t.Lang) != asian && t.Pattern.IsMatch(text)).ToList();
+        var hit = All.Where(t => !t.From.Basic && t.From.From == null && t.Target == target && on(t.Lang) && Asian(t.Lang) == asian && Languages.Latin(t.Lang) != asian && t.In(text)).ToList();
         return hit.Count == 0 || hit.Any(t => t.Lang == guess) ? guess : hit[0].Lang;
     }
 
@@ -263,7 +277,7 @@ static class Glossary
         var list = new List<Term>(); string rest = text;
         foreach (var t in All.Where(t => t.Target == target && (t.Lang == lang || (Asian(lang) && Languages.Latin(t.Lang)))))
         {
-            if (!t.Pattern.IsMatch(rest)) continue;
+            if (!t.In(rest)) continue;
             rest = t.Pattern.Replace(rest, "\u0001"); list.Add(t);
             if (list.Count == 30) break;
         }
@@ -273,7 +287,7 @@ static class Glossary
     public static string Exact(string text, string lang, string target)
     {
         string s = text.Trim(" .,:;!?。、！？".ToCharArray());
-        var t = All.FirstOrDefault(x => x.Lang == lang && x.Target == target && x.Pattern.Match(s).Length == s.Length && s.Length > 0);
+        var t = All.FirstOrDefault(x => x.Lang == lang && x.Target == target && s.Length > 0 && x.In(s) && x.Pattern.Match(s).Length == s.Length);
         return t == null ? null : t.Meaning;
     }
 
