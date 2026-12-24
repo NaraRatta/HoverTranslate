@@ -1,6 +1,6 @@
 이름: 몬스터헌터 용어
 영어 이름: Monster Hunter
-찾는 말: 몬헌, 몬스터 헌터, 와일즈, 월드, 아이스본, 라이즈, 선브레이크, mhw, mhwilds, mhrise, wilds, world, iceborne, rise, sunbreak, モンハン, 怪物猎人, 魔物獵人
+찾는 말: 게임, 몬헌, 몬스터 헌터, 와일즈, 월드, 아이스본, 라이즈, 선브레이크, mhw, mhwilds, mhrise, wilds, world, iceborne, rise, sunbreak, モンハン, 怪物猎人, 魔物獵人
 설명: 몬스터, 무기, 상태 이상, 아이템, 지역, 스킬 이름을 한국어판 표기로 옮깁니다
 번역: 한국어
 

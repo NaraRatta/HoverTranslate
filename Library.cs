@@ -44,8 +44,18 @@ class LibraryItem
         var words = query.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(Plain).Where(w => w.Length > 0).ToArray();
         if (words.Length == 0) return query.Trim().Length == 0 ? 0 : -1;
         var find = words.Select((w, i) => Pattern(w, i == words.Length - 1)).ToArray();
-        string name = Plain(Name), all = name + "\n" + Plain(English) + "\n" + string.Join("\n", Words.Split(',').Select(Plain)) + "\n" + Plain(Note);
+        string name = Plain(Name), all = name + "\n" + Plain(English) + "\n" + string.Join("\n", Words.Split(',').Select(Plain));   // 설명은 보지 않는다. '한국'에 '한국어판 표기'가 모두 걸린다.
         return find.All(f => Regex.IsMatch(name, f)) ? 0 : find.All(f => Regex.IsMatch(all, f)) ? 1 : -1;
+    }
+
+    // 논문용 묶음(파일 이름이 -papers로 끝남)은 찾기 전에도 보여 준다.
+    public bool Paper { get { return File.EndsWith("-papers.txt", StringComparison.Ordinal); } }
+
+    // 찾기 칸이 비었거나, 이제 막 한 글자를 치기 시작했으면(ㅇ, o) 아직 찾지 않는다. 거의 모든 묶음이 걸리기 때문이다.
+    public static bool Idle(string query)
+    {
+        if (query.Trim().Length == 0) return true;
+        string p = Plain(query); return p.Length == 1 && (p[0] < 0x250 || (p[0] >= 0x1100 && p[0] <= 0x11FF) || (p[0] >= 0x3131 && p[0] <= 0x318E));
     }
 
     // 앱에 있는 같은 묶음
@@ -180,13 +190,16 @@ class LibraryForm : Form
     {
         if (items == null) return;
         string q = find.Text; select = select ?? Now;
-        var hits = items.Select(i => new { Item = i, Rank = i.Match(q) }).Where(x => x.Rank >= 0).OrderBy(x => x.Rank).ThenBy(x => x.Item.Name, StringComparer.CurrentCulture).Select(x => x.Item).ToList();
+        // 처음에는 논문용과 이미 받은 것만 보여 주고, 나머지는 찾을 때만 보여 준다.
+        bool idle = LibraryItem.Idle(q);
+        var hits = items.Select(i => new { Item = i, Rank = !idle ? i.Match(q) : i.Mine != null ? 1 : i.Paper ? 0 : -1 }).Where(x => x.Rank >= 0).OrderBy(x => x.Rank).ThenBy(x => x.Item.Name, StringComparer.CurrentCulture).Select(x => x.Item).ToList();
         list.BeginUpdate(); list.Items.Clear();
         foreach (var i in hits) list.Items.Add(new ListViewItem(new[] { i.Name, i.English, i.LangText, i.Count.ToString(), State(i) }) { Tag = i });
         list.EndUpdate();
         int at = Math.Max(0, hits.IndexOf(select));
         if (hits.Count > 0) { list.Items[at].Selected = list.Items[at].Focused = true; list.EnsureVisible(at); }
-        if (!busy) note.Text = hits.Count == 0 && q.Trim().Length > 0 ? "'" + q.Trim() + "'이(가) 들어간 묶음이 아직 없습니다. [새로 만들기]로 직접 만들 수 있습니다." : q.Trim().Length > 0 ? hits.Count + "개를 찾았습니다." : "받을 수 있는 묶음 " + hits.Count + "개";
+        if (!busy) note.Text = idle ? "논문용 묶음과 이미 받은 묶음입니다. 게임 묶음은 위 칸에 게임 이름을 넣으면 나옵니다."
+            : hits.Count == 0 ? "'" + q.Trim() + "'이(가) 들어간 묶음이 아직 없습니다. [새로 만들기]로 직접 만들 수 있습니다." : hits.Count + "개를 찾았습니다.";
         Pick();
     }
 
