@@ -1,4 +1,5 @@
-﻿// 설치 프로그램. 관리자 권한 없이 지금 사용자에게만 설치한다. 이미 있으면 앱 파일만 새것으로 바꾸고 설정, 용어집, 기록, 모델은 둔다.
+﻿// 설치 프로그램. 더 새로운 버전이 나와 있으면 그것을 받아 설치하고, 인터넷이 안 되면 안에 든 버전을 설치한다.
+// 관리자 권한 없이 지금 사용자에게만 설치한다. 이미 있으면 앱 파일만 새것으로 바꾸고 설정, 용어집, 기록, 모델은 둔다.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -6,7 +7,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -19,6 +22,7 @@ class Setup : Form
     readonly Label title = new Label(), info = new Label();
     readonly ProgressBar bar = new ProgressBar { Maximum = 1000, Visible = false };
     readonly bool update; bool working, finished;
+    Task<Release> latest;
 
     static string Default { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HoverTranslate"); } }
 
@@ -51,13 +55,39 @@ class Setup : Form
         close.Click += (o, e) => Close();
         FormClosing += (o, e) => { if (working) e.Cancel = true; };
         go.Click += async (o, e) => await Go();
+        latest = Find();
+        Shown += async (o, e) => { var r = await latest; if (r != null && !working && !finished && !IsDisposed) title.Text = "마우스 번역기 " + r.Version + (update ? " 업데이트" : " 설치"); };
+    }
+
+    // 이 설치 파일보다 새로운 버전. 없거나 확인하지 못하면 null
+    static async Task<Release> Find()
+    {
+        try { var ask = Latest.Newer(); return await Task.WhenAny(ask, Task.Delay(8000)) == ask ? await ask : null; }
+        catch (Exception) { return null; }
+    }
+
+    // 최신 설치 파일을 받아 창 없이 설치한다. 안 되면 false
+    async Task<bool> InstallLatest(string dir, bool link)
+    {
+        var r = await latest; if (r == null) return false;
+        string file = null, note = info.Text;
+        try
+        {
+            info.Text = "최신 버전 " + r.Version + "을 내려받는 중입니다. (" + r.Size / 1000000 + "MB)";
+            file = await Latest.Download(r, v => bar.Value = Math.Min(900, v * 9 / 10), CancellationToken.None);
+            info.Text = "설치하는 중입니다…";
+            var p = Process.Start(new ProcessStartInfo(file, "--silent --dir \"" + dir + "\"" + (link ? " --desktop" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            using (p) { await Task.Run(() => p.WaitForExit()); return p.ExitCode == 0; }
+        }
+        catch (Exception) { return false; }
+        finally { info.Text = note; if (file != null) Latest.Remove(Path.GetDirectoryName(file)); }
     }
 
     async Task Go()
     {
         if (finished) { Start(path.Text, ""); Close(); return; }
         string dir;
-        try { dir = Path.GetFullPath(path.Text.Trim()); if (dir.Length <= 3) throw new ArgumentException(); }
+        try { dir = Path.GetFullPath(path.Text.Trim()).TrimEnd('\\'); if (dir.Length <= 3) throw new ArgumentException(); }
         catch (Exception) { MessageBox.Show(this, "설치할 폴더를 다시 골라 주세요.", Text); return; }
         if (Installed.Running(dir).Count > 0)
         {
@@ -65,7 +95,7 @@ class Setup : Form
         }
         path.Text = dir; working = true; go.Enabled = close.Enabled = browse.Enabled = desktop.Enabled = false; path.ReadOnly = true; bar.Visible = true;
         bool link = desktop.Checked; string error = null;
-        try { await Task.Run(() => Install(dir, link, v => BeginInvoke((Action)(() => bar.Value = v)))); }
+        try { if (!await InstallLatest(dir, link)) await Task.Run(() => Install(dir, link, v => BeginInvoke((Action)(() => bar.Value = v)))); }
         catch (Exception x) { error = x.Message; }
         working = false; go.Enabled = close.Enabled = true;
         if (error != null)
@@ -136,6 +166,9 @@ class Setup : Form
     {
         int build; using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion")) int.TryParse(k.GetValue("CurrentBuild") as string, out build);
         bool silent = args.Contains("--silent");
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        int ts = Array.IndexOf(args, "--update-server");   // 시험용: 이 PC의 서버
+        if (ts >= 0 && ts + 1 < args.Length && args[ts + 1].StartsWith("http://127.0.0.1:")) Latest.TestServer = args[ts + 1];
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         if (build < 19041 || !Environment.Is64BitOperatingSystem) { if (!silent) MessageBox.Show("Windows 10 버전 2004 이상(64비트)에서만 쓸 수 있습니다.", "마우스 번역기 설치"); return 2; }
         if (!silent) { Application.Run(new Setup()); return 0; }

@@ -10,11 +10,12 @@ static class Table
 {
     static string Pack(string s) { return (s ?? "").Replace("\\", "\\\\").Replace("\r", "").Replace("\n", "\\n").Replace("\t", "\\t"); }
     static string Unpack(string s) { return Regex.Replace(s, @"\\(.)", m => m.Groups[1].Value == "n" ? "\n" : m.Groups[1].Value == "t" ? "\t" : m.Groups[1].Value); }
+    public static string[] Cells(string row) { return row.Split('\t').Select(Unpack).ToArray(); }
     public static string Row(params string[] cells) { return string.Join("\t", cells.Select(Pack)); }
 
     public static List<string[]> Load(string file)
     {
-        try { return File.ReadAllLines(file, Encoding.UTF8).Select(l => l.Split('\t').Select(Unpack).ToArray()).ToList(); }
+        try { return File.ReadAllLines(file, Encoding.UTF8).Select(Cells).ToList(); }
         catch (IOException) { return new List<string[]>(); }
         catch (UnauthorizedAccessException) { return new List<string[]>(); }
     }

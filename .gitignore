@@ -9,6 +9,7 @@
 !/app.ico
 !/ocr/
 !/basic/
+!/library/
 !/installer/
 /installer/*
 !/installer/Setup.cs

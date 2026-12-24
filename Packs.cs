@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -18,7 +19,8 @@ class Term
         get
         {
             if (pattern != null) return pattern;
-            string p = Regex.Replace(Regex.Escape(Source), @"(\\ )+", @"\s*").Replace("ー", "[ー一―—－-]");   // 긴소리표는 줄표나 한자 一로 잘못 읽힐 때가 많다
+            string p = Regex.Replace(Regex.Escape(Source), @"(\\ )+", @"\s*").Replace("-", "[-‐‑–—]").Replace("ー", "[ー一―—－-]");   // 긴소리표는 줄표나 한자 一로 잘못 읽힐 때가 많다
+            if (Source.Length >= 4 && Regex.IsMatch(Source, "[a-rt-z]$")) p += "(?:e?s)?";   // 영어 복수형도 같은 낱말로 본다
             if (Alone) p = @"(?<![\p{L}\p{N}])" + p + @"(?![\p{L}\p{N}])";
             else
             {
@@ -33,7 +35,8 @@ class Term
 
 class Pack
 {
-    public string Id, FilePath, Text = "", Name, Note = "", Target = "ko"; public bool Basic, On = true, Chat; public int Count;
+    // English, Words: 더 받기에서 찾을 때 쓰는 영어 이름과 다른 이름들. From, FromMark: 깃허브에서 받은 묶음이면 그 파일 이름과 받았을 때의 내용 표시
+    public string Id, FilePath, Text = "", Name, Note = "", English = "", Words = "", Target = "ko", From, FromMark; public bool Basic, On = true, Chat; public int Count;
     public readonly List<Term> Terms = new List<Term>();
     public readonly List<string> Problems = new List<string>();
 
@@ -56,12 +59,14 @@ class Pack
             if (line.Length == 0 || line[0] == '#') continue;
             if (tab < 0)
             {
-                var h = section ? Match.Empty : Regex.Match(line, @"^(이름|설명|번역|말투)\s*[:：]\s*(.*)$");
+                var h = section ? Match.Empty : Regex.Match(line, @"^(이름|영어 이름|찾는 말|설명|번역|말투)\s*[:：]\s*(.*)$");
                 if (h.Success)
                 {
                     string v = h.Groups[2].Value.Trim();
                     if (h.Groups[1].Value == "이름") { if (v.Length > 0) p.Name = v.Length > 60 ? v.Substring(0, 60) : v; }
                     else if (h.Groups[1].Value == "설명") p.Note = v;
+                    else if (h.Groups[1].Value == "영어 이름") p.English = v;
+                    else if (h.Groups[1].Value == "찾는 말") p.Words = v;
                     else if (h.Groups[1].Value == "말투") p.Chat = v == "채팅";
                     else { var t = Codes(v); if (t.Length > 0) p.Target = t[0]; else p.Problems.Add(n + "번째 줄: '" + v + "'은(는) 모르는 언어입니다."); }
                     continue;
@@ -99,6 +104,7 @@ static class Packs
     static string Home { get { return Path.GetDirectoryName(Path.GetFullPath(Settings.FilePath)); } }
     public static string Dir { get { return Path.Combine(Home, "packs"); } }
     static string BasicDir { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "basic"); } }
+    static string GotList { get { return Path.Combine(Dir, "got.list"); } }
     static string OffList { get { return Path.Combine(Dir, "off.list"); } }
 
     // 메모장에서 옛 방식(ANSI)으로 저장한 파일도 읽는다.
@@ -117,6 +123,7 @@ static class Packs
         HashSet<string> off;
         try { off = new HashSet<string>(File.ReadAllLines(OffList, Encoding.UTF8), StringComparer.OrdinalIgnoreCase); }
         catch (IOException) { off = new HashSet<string>(); } catch (UnauthorizedAccessException) { off = new HashSet<string>(); }
+        var got = Table.Load(GotList).Where(c => c.Length >= 3).ToList();
         var list = new List<Pack>();
         foreach (bool basic in new[] { false, true })
         {
@@ -127,6 +134,7 @@ static class Packs
                 {
                     var p = Pack.Parse(Read(f), Path.GetFileNameWithoutExtension(f));
                     p.FilePath = f; p.Basic = basic; p.Id = (basic ? "basic/" : "") + Path.GetFileName(f); p.On = !off.Contains(p.Id); list.Add(p);
+                    var g = basic ? null : got.FirstOrDefault(c => string.Equals(c[0], p.Id, StringComparison.OrdinalIgnoreCase)); if (g != null) { p.From = g[1]; p.FromMark = g[2]; }
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
@@ -170,7 +178,7 @@ static class Packs
         for (int i = 2; File.Exists(file); i++) file = Path.Combine(Dir, name + " (" + i + ").txt");
         if (!Write(file, text)) return null;
         p.FilePath = file; p.Id = Path.GetFileName(file); p.On = true;
-        All.Insert(All.Count(x => !x.Basic), p); if (loaded) SaveOff(); Glossary.Rebuild();
+        All.Insert(All.Count(x => !x.Basic), p); if (loaded) { SaveOff(); SaveGot(); } Glossary.Rebuild();
         return p;
     }
 
@@ -178,7 +186,7 @@ static class Packs
     {
         if (p.Basic || !Write(p.FilePath, text)) return false;
         var n = Pack.Parse(text, Path.GetFileNameWithoutExtension(p.FilePath));
-        n.FilePath = p.FilePath; n.Id = p.Id; n.On = p.On; All[All.IndexOf(p)] = n; Glossary.Rebuild();
+        n.FilePath = p.FilePath; n.Id = p.Id; n.On = p.On; n.From = p.From; n.FromMark = p.FromMark; All[All.IndexOf(p)] = n; Glossary.Rebuild();
         return true;
     }
 
@@ -186,11 +194,29 @@ static class Packs
     {
         if (p.Basic) return false;
         try { File.Delete(p.FilePath); } catch (IOException) { return false; } catch (UnauthorizedAccessException) { return false; }
-        All.Remove(p); SaveOff(); Glossary.Rebuild(); return true;
+        All.Remove(p); SaveOff(); SaveGot(); Glossary.Rebuild(); return true;
     }
 
     public static bool Turn(Pack p, bool on) { p.On = on; Glossary.Rebuild(); return SaveOff(); }
     static bool SaveOff() { return Write(OffList, string.Join("\n", All.Where(p => !p.On).Select(p => p.Id))); }
+
+    static bool SaveGot() { return Write(GotList, string.Join("\n", All.Where(p => p.From != null).Select(p => Table.Row(p.Id, p.From, p.FromMark)))); }
+
+    // 내용이 같은지 견주는 표시. 줄바꿈 방식과 끝의 빈 줄은 따지지 않는다.
+    public static string Mark(string text)
+    {
+        using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text.Replace("\r", "").TrimEnd('\n')))).Replace("-", "").ToLowerInvariant();
+    }
+
+    // 깃허브에서 받은 묶음을 넣는다. 전에 받은 것이 있으면 내용만 바꾼다. 쓸 수 없으면 null
+    public static Pack Receive(string text, string from, string mark)
+    {
+        var p = All.FirstOrDefault(x => x.From == from);
+        if (p == null) p = Create(text);
+        else { int i = All.IndexOf(p); p = Save(p, text) ? All[i] : null; }
+        if (p != null) { p.From = from; p.FromMark = mark; SaveGot(); }
+        return p;
+    }
 
     // 다른 사람이 준 파일을 검사하고 들여온다. 안 되면 까닭을 던진다.
     public static Pack Import(string file)
@@ -223,11 +249,11 @@ static class Glossary
     static bool Asian(string code) { return code == "ja" || code.StartsWith("zh"); }
 
     // 글에 용어집 낱말이 있으면 그 낱말에 정해 둔 언어. 글자 종류가 다른 언어(중국어 글 속 영어 낱말)로는 바꾸지 않는다.
-    // 앱에 든 묶음의 흔한 말로는 언어를 정하지 않는다. (독일어 글의 lol 등)
+    // 앱에 든 묶음과 깃허브에서 받은 묶음의 흔한 말로는 언어를 정하지 않는다. (독일어 글의 lol 등)
     public static string LangOf(string text, string guess, string target, Func<string, bool> on)
     {
         bool asian = Script.Ratio(text, Script.Han) + Script.Ratio(text, Script.Kana) >= 0.3;
-        var hit = All.Where(t => !t.From.Basic && t.Target == target && on(t.Lang) && Asian(t.Lang) == asian && Languages.Latin(t.Lang) != asian && t.Pattern.IsMatch(text)).ToList();
+        var hit = All.Where(t => !t.From.Basic && t.From.From == null && t.Target == target && on(t.Lang) && Asian(t.Lang) == asian && Languages.Latin(t.Lang) != asian && t.Pattern.IsMatch(text)).ToList();
         return hit.Count == 0 || hit.Any(t => t.Lang == guess) ? guess : hit[0].Lang;
     }
 

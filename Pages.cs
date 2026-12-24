@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Point = System.Drawing.Point;
 using Size = System.Drawing.Size;
@@ -58,7 +59,7 @@ class PackPage : Page
         list = Table("번역보조 목록", 20, 72, 334, 436, "이름", 206, "낱말", 54, "종류", 52);
         list.CheckBoxes = true;
         var fresh = B("새로 만들기", true, 20, 518, 106, 32); var import = B("가져오기…", false, 134, 518, 106, 32);
-        export = B("내보내기…", false, 248, 518, 106, 32); remove = B("삭제", false, 20, 558, 106, 32); var folder = B("폴더 열기", false, 134, 558, 106, 32);
+        export = B("내보내기…", false, 248, 518, 106, 32); remove = B("삭제", false, 20, 558, 106, 32); var folder = B("폴더 열기", false, 134, 558, 106, 32); var more = B("더 받기…", true, 248, 558, 106, 32);
         head = L("", F(14, true), Ink, 370, 72, 570, 24); head.AutoEllipsis = true;
         editor = new TextBox { Multiline = true, AcceptsReturn = true, AcceptsTab = true, WordWrap = false, ScrollBars = ScrollBars.Both, HideSelection = false, MaxLength = 1 << 19, BackColor = Color.White, Font = F(14), AccessibleName = "묶음 내용", Bounds = new Rectangle(S(370), S(100), S(570), S(408)) };
         Controls.Add(editor);
@@ -70,11 +71,17 @@ class PackPage : Page
         note = L("", F(12), Grey, 370, 556, 570, 54);
 
         fresh.Click += (o, e) => New("이름: 새 묶음\n번역: " + Languages.Get(cfg.Target).Name + "\n\n# 한 줄에 하나씩 '원문 = 번역할 말'로 적으세요. #으로 시작하는 줄은 메모입니다.\n# 원문을 \"따옴표\"로 묶으면 다른 글자에 붙어 있지 않을 때만 바꿉니다.\n[" + (cfg.IsOn("ja") ? "일본어" : "영어") + "]\n");
-        copy.Click += (o, e) => { if (now != null) New("이름: 내 " + now.Name + "\n" + string.Join("\n", now.Text.Replace("\r", "").Split('\n').Where(l => !l.StartsWith("이름")))); };
+        copy.Click += (o, e) => { if (now != null) New("이름: 내 " + now.Name + "\n" + string.Join("\n", now.Text.Replace("\r", "").Split('\n').Where(l => !Regex.IsMatch(l, @"^\s*(이름|영어 이름|찾는 말)\s*[:：]")))); };
         import.Click += (o, e) =>
         {
             using (var d = new OpenFileDialog { Title = "번역보조 파일 가져오기", Filter = "번역보조 파일 (*.txt)|*.txt|모든 파일|*.*", Multiselect = true })
                 if (d.ShowDialog(FindForm()) == DialogResult.OK) Import(d.FileNames);
+        };
+        more.Click += (o, e) =>
+        {
+            Flush(); string id = now == null ? null : now.Id;
+            using (var d = new LibraryForm(s)) { d.ShowDialog(FindForm()); if (d.Last != null) id = d.Last.Id; }
+            Fill(Packs.All.FirstOrDefault(p => p.Id == id));
         };
         export.Click += (o, e) =>
         {
@@ -145,7 +152,7 @@ class PackPage : Page
     void Fill(Pack select)
     {
         filling = true; list.BeginUpdate(); list.Items.Clear();
-        foreach (var p in Packs.All) list.Items.Add(new ListViewItem(new[] { p.Name, p.Count.ToString(), p.Basic ? "기본" : "내 것" }) { Tag = p, Checked = p.On });
+        foreach (var p in Packs.All) list.Items.Add(new ListViewItem(new[] { p.Name, p.Count.ToString(), p.Basic ? "기본" : p.From != null ? "받음" : "내 것" }) { Tag = p, Checked = p.On });
         list.EndUpdate();
         var item = list.Items.Cast<ListViewItem>().FirstOrDefault(i => i.Tag == select) ?? list.Items.Cast<ListViewItem>().FirstOrDefault();
         if (item != null) { item.Selected = item.Focused = true; item.EnsureVisible(); }
@@ -164,7 +171,7 @@ class PackPage : Page
 
     void Status(bool saved)
     {
-        if (now == null) { Say("[새로 만들기]를 누르거나, 받은 파일을 [가져오기]로 넣으세요."); return; }
+        if (now == null) { Say("[새로 만들기]를 누르거나, 받은 파일을 [가져오기]로 넣거나, [더 받기]에서 골라 받으세요."); return; }
         if (now.Problems.Count > 0) { note.ForeColor = Color.FromArgb(197, 57, 41); note.Text = string.Join("\n", now.Problems.Take(2)) + (now.Problems.Count > 2 ? "  외 " + (now.Problems.Count - 2) + "줄" : ""); return; }
         if (now.Basic) { Say((now.Note.Length > 0 ? now.Note + ". " : "") + "앱에 든 묶음이라 업데이트할 때 바뀝니다. 고치려면 복사해서 쓰세요."); return; }
         string off = now.Target != cfg.Target ? " 지금은 " + Languages.Get(cfg.Target).Name + "로 번역하고 있어 쓰이지 않습니다." : "";

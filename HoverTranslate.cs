@@ -1786,6 +1786,8 @@ class App : Form
     {
         if (args.Length == 5 && args[0] == "--uninstall-now") { Application.EnableVisualStyles(); Installed.Finish(args); return; }
         if (args.Contains("--uninstall")) { Application.EnableVisualStyles(); Installed.Uninstall(args.Contains("--silent"), args.Contains("--all")); return; }
+        int px = Array.IndexOf(args, "--pack-index");
+        if (px >= 0 && px + 1 < args.Length) { Environment.ExitCode = Library.Build(args[px + 1]) ? 0 : 1; return; }
         // 시험용: --at X,Y (커서 대신 쓸 좌표), --capturable (말풍선이 스크린샷에 찍히게)
         Point? at = null; testShown = args.Contains("--capturable");
         int i = Array.IndexOf(args, "--at");
@@ -1823,7 +1825,7 @@ class App : Form
             Overlay.Show(testShown || cfg.InCapture);
             AutoStart.Repair();
             int ut = Array.IndexOf(args, "--update-server");
-            if (ut >= 0 && ut + 1 < args.Length && args[ut + 1].StartsWith("http://127.0.0.1:")) Updater.TestServer = args[ut + 1];
+            if (ut >= 0 && ut + 1 < args.Length && args[ut + 1].StartsWith("http://127.0.0.1:")) Latest.TestServer = args[ut + 1];
             if (cfg.ModelDir.Length == 0 && SetupForm.Ready(Settings.DefaultDir)) cfg.ModelDir = Settings.DefaultDir;
             if (background && !SetupForm.Ready(cfg.ModelDir)) { Notice.Show("마우스 번역기를 켜지 못했습니다", "번역 모델이 없습니다. 앱을 직접 실행해서 내려받아 주세요."); return; }
             if (!SetupForm.Ready(cfg.ModelDir))
