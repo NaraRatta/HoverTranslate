@@ -93,7 +93,7 @@ class Settings
     public int BarDelay = 8;         // 화면 아래 방식에서 기다리는 시간(0.1초 단위)
     public Rectangle Pinned;         // 상시 창 자리
     public bool KeepHistory = true;
-    public Dictionary<string, Hotkey> Keys = new Dictionary<string, Hotkey> { { "compose", new Hotkey { Mods = Hotkey.RightCtrl, Key = 0xBF } } };   // 없는 것은 단축키 없음
+    public Dictionary<string, Hotkey> Keys = new Dictionary<string, Hotkey> { { "compose", new Hotkey { Mods = Hotkey.RightCtrl, Key = 0xBF } }, { "second", new Hotkey { Key = 0x13 } } };   // 없는 것은 단축키 없음
     public Dictionary<string, Color> Colors = new Dictionary<string, Color>();   // 섞인 글의 번역본에서 언어별 색(바꾼 것만)
     static readonly int[] Palette = { 0x8AB4F8, 0xF48FB1, 0xFDD663, 0xFCAD70, 0x81C995, 0xC58AF9, 0x78D9EC, 0xFF8A80, 0xAED581, 0x9FA8DA };
     public Color ColorOf(string lang) { Color c; if (Colors.TryGetValue(lang, out c)) return c; int i = Array.FindIndex(Languages.All, l => l.Code == lang); return Color.FromArgb(255, Color.FromArgb(Palette[Math.Max(0, i) % Palette.Length])); }
@@ -1068,8 +1068,22 @@ class App : Form
         if (failed.Count > 0) Notice.ErrorOnce("쓸 수 없는 단축키가 있습니다", "다른 프로그램이 쓰고 있습니다: " + string.Join(", ", failed) + ". 설정의 [단축키]에서 바꿔 주세요.");
     }
 
+    // 번역용 마우스가 나와 있으면 그 자리, 아니면 실제 마우스 자리
+    readonly SecondMouse second = new SecondMouse();
+    Point Mouse { get { return second.On ? second.Spot : Cursor.Position; } }
+
+    void Second()
+    {
+        if (second.On) { second.Stop(); return; }
+        if (!started || settings != null || picker != null || compose.Visible || opening) return;
+        if (!enabled) { Notice.Show("번역이 꺼져 있습니다", "트레이의 '번' 아이콘을 두 번 눌러 켠 뒤에 번역용 마우스를 쓸 수 있습니다."); return; }
+        if (!second.Start()) Notice.Show("번역용 마우스를 꺼내지 못했습니다", "앱을 다시 켜고 해 보세요.");
+    }
+
     void OnHotkey(string action)
     {
+        if (action == "second") { Second(); return; }
+        if (action != "copy" && action != "again") second.Stop();
         if (action == "toggle") Toggle();
         else if (action == "area") PickArea();
         else if (action == "copy") CopyResult();
@@ -1118,7 +1132,7 @@ class App : Form
     void OpenSettings(int tab = 0)
     {
         if (settings != null) { settings.OpenTab(tab); settings.Activate(); return; }
-        Reset();
+        second.Stop(); Reset();
         settings = new SettingsForm(cfg, MakeIcon(true), () => translator.StopAll());
         compose.CloseNow(); SyncKeys();
         settings.Saved += next =>
@@ -1157,7 +1171,7 @@ class App : Form
 
     void Toggle()
     {
-        enabled = !enabled;
+        second.Stop(); enabled = !enabled;
         onItem.Checked = enabled;
         tray.Text = enabled ? "마우스 번역기 (켜짐)" : "마우스 번역기 (꺼짐)";
         var old = tray.Icon; tray.Icon = MakeIcon(enabled); if (old != null) old.Dispose();
@@ -1427,18 +1441,19 @@ class App : Form
         History.Flush(false);
         hotkeys.Check(); WarnAdmin();
         if (picker != null || compose.Visible || opening) return;
-        if (holding && settings == null) { Hold(Cursor.Position, DateTime.UtcNow); return; }
+        if (holding && settings == null) { Hold(Mouse, DateTime.UtcNow); return; }
         if (!enabled || !started || settings != null) return;
-        if (cfg.CtrlOnly && fixedCursor == null && (Native.GetAsyncKeyState(0x11) & 0x8000) == 0 && !(BarMode && panel.Open && panel.Expanded))
+        if (cfg.CtrlOnly && fixedCursor == null && !second.On && (Native.GetAsyncKeyState(0x11) & 0x8000) == 0 && !(BarMode && panel.Open && panel.Expanded))
         {
             if (Showing || done) Reset();
             return;
         }
         var now = DateTime.UtcNow;
-        var p = fixedCursor ?? Cursor.Position;
+        // 번역용 마우스는 사용자가 일부러 꺼낸 것이라, Ctrl을 누르지 않아도, 번역하지 않을 앱에서도 읽는다.
+        bool pulled = second.On; var p = fixedCursor ?? Mouse;
         // 번역 창에서 글을 고칠 때는 Windows가 커서를 잠깐 숨기기도 하므로 예외로 둔다.
         bool editing = BarMode && panel.Open && panel.Expanded;
-        if (fixedCursor == null && !editing && (guard.Locked(p, now) || (cfg.Skip.Count > 0 && !(BarMode && panel.Open) && cfg.Skip.Contains(Apps.NameAt(p)))))
+        if (fixedCursor == null && !pulled && !editing && (guard.Locked(p, now) || (cfg.Skip.Count > 0 && !(BarMode && panel.Open) && cfg.Skip.Contains(Apps.NameAt(p)))))
         {
             if (!resting) { resting = true; seq++; LeaveText(); }
             last = p; movedAt = now; done = false; lastPixels = null;
@@ -1765,7 +1780,7 @@ class App : Form
     {
         if (disposing)
         {
-            hotkeys.Dispose(); compose.Dispose();
+            hotkeys.Dispose(); second.Dispose(); compose.Dispose();
             timer.Dispose(); guard.Dispose(); translator.Dispose(); tray.Dispose(); popup.Dispose(); panel.Dispose(); frame.Dispose(); pinned.Dispose();
         }
         base.Dispose(disposing);
