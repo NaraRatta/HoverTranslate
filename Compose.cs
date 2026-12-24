@@ -78,7 +78,6 @@ class InputTarget
 class ComposeForm : Form
 {
     static readonly Color Back = Color.FromArgb(32, 33, 36), Field = Color.FromArgb(44, 46, 50), Dim = Color.FromArgb(189, 193, 198), Edge = Color.FromArgb(95, 99, 104);
-    readonly bool capturable;
     readonly ComboBox from = Combo("쓰는 언어"), to = Combo("번역할 언어");
     readonly Button swap = new Button { Text = "⇄", FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Field, TabStop = false, AccessibleName = "언어 바꾸기" };
     readonly TextBox text = new TextBox { Multiline = true, AcceptsReturn = true, BorderStyle = BorderStyle.None, BackColor = Field, ForeColor = Color.White, ScrollBars = ScrollBars.None, AccessibleName = "번역할 글" };
@@ -95,9 +94,9 @@ class ComposeForm : Form
 
     static ComboBox Combo(string name) { return new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Field, ForeColor = Color.White, TabStop = false, AccessibleName = name }; }
 
-    public ComposeForm(bool capturable, Func<string, string, string, CancellationToken, Task<string>> translate)
+    public ComposeForm(Func<string, string, string, CancellationToken, Task<string>> translate)
     {
-        this.capturable = capturable; this.translate = translate;
+        this.translate = translate;
         Text = "입력 번역"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; KeyPreview = true;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None; BackColor = Back;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -127,7 +126,7 @@ class ComposeForm : Form
     }
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80; return cp; } }
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Overlay.Add(this); }
 
     int S(float v) { return (int)(v * scale); }
 

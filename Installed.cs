@@ -19,7 +19,7 @@ static class Installed
     public const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\HoverTranslate", RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public static string StartLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk"); } }
     public static string DesktopLink { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Name + ".lnk"); } }
-    public static string Version { get { return Assembly.GetExecutingAssembly().GetName().Version.ToString(3); } }
+    public static string Version { get { return Assembly.GetExecutingAssembly().GetName().Version.ToString(4); } }   // 연.월.일.그날 몇 번째
 
     public static string Location
     {
@@ -44,6 +44,22 @@ static class Installed
         }
         return found;
     }
+
+    // 관리자 권한으로 켜 둔 앱은 일반 권한으로 닫을 수 없다.
+    public static bool Locked()
+    {
+        // 꺼지는 중인 앱도 잠깐 이렇게 보이므로 조금 기다려 본다.
+        for (int i = 0; i < 10; i++) { if (!Denied()) return false; Thread.Sleep(300); }
+        return true;
+    }
+    static bool Denied()
+    {
+        int me = Process.GetCurrentProcess().Id;
+        foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe)))
+            using (p) try { if (p.Id != me) p.MainModule.ToString(); } catch (System.ComponentModel.Win32Exception x) { if (x.NativeErrorCode == 5) return true; } catch (InvalidOperationException) { }
+        return false;
+    }
+    public const string LockedText = "마우스 번역기가 관리자 권한으로 켜져 있어 닫지 못했습니다. 작업 표시줄 오른쪽의 '번' 아이콘을 오른쪽 클릭해 [종료]한 뒤 다시 해 주세요.";
 
     public static void Stop(string dir)
     {
@@ -104,6 +120,7 @@ static class Installed
     {
         string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         if (!File.Exists(Path.Combine(dir, List))) { if (!silent) MessageBox.Show("설치 프로그램으로 설치한 앱이 아니어서 제거할 수 없습니다. 폴더를 직접 지워 주세요.", Name); return; }
+        if (Locked()) { if (!silent) MessageBox.Show(LockedText, Name); return; }
         if (!silent)
             using (var f = new AskForm(dir)) { if (f.ShowDialog() != DialogResult.OK) return; all = f.All; }
         string temp = Path.Combine(Path.GetTempPath(), "HoverTranslate-uninstall-" + Guid.NewGuid().ToString("N") + ".exe");

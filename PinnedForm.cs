@@ -9,7 +9,6 @@ class PinnedForm : Form
 {
     const string Hint = "글자 위에 마우스를 멈추면 번역이 여기에 나옵니다.\n이 창을 끌어서 원하는 곳에 두세요. 오른쪽 아래 모서리를 끌면 크기가 바뀝니다.";
     const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis;
-    readonly bool capturable;
     string source = "", word = "", meaning = "", body = "", message = Hint;
     Font small, bold, big;
     float scale;
@@ -20,9 +19,8 @@ class PinnedForm : Form
     public event Action<Rectangle> Moved;
     public bool HasText { get { return Visible && body.Length > 0; } }
 
-    public PinnedForm(bool capturable)
+    public PinnedForm()
     {
-        this.capturable = capturable;
         Text = "번역 창";
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; MaximizeBox = false;
         StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.None;
@@ -38,7 +36,7 @@ class PinnedForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11);
+        Overlay.Add(this);
     }
 
     public void Open(Rectangle at)

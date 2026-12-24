@@ -204,14 +204,16 @@ class SettingsForm : Form
         modeAbout.ForeColor = Ink;
         main.Controls.Add(modeAbout);
 
-        var boot = new CheckBox { Text = "컴퓨터 부팅과 동시에 실행", Checked = AutoStart.On, Bounds = new Rectangle(S(570), S(524), S(260), S(24)) };
+        var boot = new CheckBox { Text = "컴퓨터 부팅과 동시에 실행", Checked = AutoStart.On, Bounds = new Rectangle(S(570), S(496), S(250), S(22)) };
         boot.CheckedChanged += (o, e) =>
         {
             bool ok = AutoStart.Set(boot.Checked);
             Say(!ok ? "자동 실행을 바꾸지 못했습니다." : boot.Checked ? "컴퓨터를 켜면 이 창 없이 바로 번역이 켜집니다." : "컴퓨터를 켤 때 함께 실행하지 않습니다.");
         };
         main.Controls.Add(boot);
-        var keys = B("단축키…", false, 836, 520, 104, 30); keys.AccessibleName = "단축키";
+        main.Controls.Add(Now("번역 창을 녹화·화면 공유·캡처에 보이기", draft.InCapture, 519, 370, (c, v) => c.InCapture = v, v => v ? "이제 번역 창이 화면 공유, 녹화, 스크린샷에 함께 나옵니다." : "번역 창이 화면 공유, 녹화, 스크린샷에 나오지 않습니다."));
+        main.Controls.Add(Now("관리자 권한 게임에서도 쓰기 (시작할 때 확인 창)", draft.AsAdmin, 542, 370, (c, v) => c.AsAdmin = v, v => !v ? "다음에 켤 때부터 일반 권한으로 시작합니다." : Admin.Me ? "지금 관리자 권한으로 켜져 있습니다." : "시작을 누르면 Windows 확인 창이 뜹니다. [예]를 누르면 관리자 권한으로 켜집니다."));
+        var keys = B("단축키…", false, 836, 494, 104, 25); keys.AccessibleName = "단축키";
         keys.Click += (o, e) =>
         {
             using (var f = new HotkeyForm(draft.Keys, s, icon))
@@ -223,7 +225,7 @@ class SettingsForm : Form
             }
         };
         main.Controls.Add(keys);
-        note.Font = small; note.ForeColor = Grey; note.TextAlign = ContentAlignment.MiddleLeft; note.Bounds = new Rectangle(S(20), S(560), S(650), S(38)); bar.Bounds = new Rectangle(S(20), S(601), S(650), S(8));
+        note.Font = small; note.ForeColor = Grey; note.TextAlign = ContentAlignment.MiddleLeft; note.Bounds = new Rectangle(S(20), S(566), S(650), S(34)); bar.Bounds = new Rectangle(S(20), S(601), S(650), S(8));
         save = B("저장", false, 690, 570, 110, 36); go = B("시작", true, 810, 570, 130, 36);
         save.Click += (o, e) => { if (Apply()) Say("저장했습니다. 시작을 누르면 이 창이 사라지고 번역이 켜집니다."); };
         go.Click += (o, e) => { if (Apply() && Started != null) Started(); };
@@ -265,10 +267,21 @@ class SettingsForm : Form
     {
         bool d = c.Mode == "bar";
         delay.Visible = delayText.Visible = d;
-        modeAbout.Text = c.About; modeAbout.Bounds = new Rectangle(S(570), S(d ? 440 : 412), S(370), S(76));
+        modeAbout.Text = c.About; modeAbout.Bounds = new Rectangle(S(570), S(d ? 437 : 412), S(370), S(d ? 57 : 76));
     }
 
     void Say(string text) { note.Text = text; }
+
+    // 업데이트하고 다시 켜졌을 때, 다른 창에 가려지지 않게 앞에 띄우고 알린다.
+    public void Front(string text) { Say(text); TopMost = true; Activate(); TopMost = false; }
+
+    // 고르면 바로 저장되는 설정
+    CheckBox Now(string text, bool on, float y, float w, Action<Settings, bool> set, Func<bool, string> say)
+    {
+        var c = new CheckBox { Text = text, Checked = on, Bounds = new Rectangle(S(570), S(y), S(w), S(22)) };
+        c.CheckedChanged += (o, e) => { set(draft, c.Checked); set(applied, c.Checked); if (Saved != null) Saved(applied.Copy()); Say(say(c.Checked)); };
+        return c;
+    }
 
     void Fill()
     {

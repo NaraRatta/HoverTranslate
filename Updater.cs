@@ -65,7 +65,7 @@ static class Updater
                 if (Say("새 버전 " + r.Version + "이 있습니다. (지금 " + Installed.Version + ")\n\n이 앱은 설치 프로그램으로 설치한 것이 아니어서 직접 받아야 합니다. 내려받는 곳을 열까요?", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) Process.Start(Page);
                 return;
             }
-            if (Say("새 버전 " + r.Version + "이 있습니다. 업데이트할까요? (지금 " + Installed.Version + ")\n\n설정, 용어집, 번역 기록, 번역 모델은 그대로 남습니다.", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (Say("새 버전 " + r.Version + "이 있습니다. 업데이트할까요? (지금 " + Installed.Version + ")\n\n설정, 번역보조, 번역 기록, 번역 모델은 그대로 남습니다.", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             string setup;
             using (var f = new UpdateForm(r)) { if (f.ShowDialog() != DialogResult.OK) { if (f.Error != null) Say(f.Error, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; } setup = f.Saved; }
             Process.Start(new ProcessStartInfo(setup, "--silent --run --dir \"" + Folder + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
@@ -119,7 +119,6 @@ static class Updater
     // 업데이트를 마치고 다시 켜졌을 때 받아 둔 설치 파일을 치운다.
     public static async Task Finished()
     {
-        Notice.Show("업데이트했습니다", "마우스 번역기 " + Installed.Version + "을 쓰고 있습니다.");
         await Task.Delay(5000);
         foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "HoverTranslate-update-*")) Remove(d);
     }

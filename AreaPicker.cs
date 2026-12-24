@@ -8,10 +8,8 @@ class AreaPicker : Form
     Point from; bool dragging; Rectangle area;
     public event Action<Rectangle> Picked;
 
-    readonly bool capturable;
-    public AreaPicker(bool capturable)
+    public AreaPicker()
     {
-        this.capturable = capturable;
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; KeyPreview = true;
         AutoScaleMode = AutoScaleMode.None; StartPosition = FormStartPosition.Manual;
         BackColor = Color.Black; Opacity = 0.35; Cursor = Cursors.Cross; Text = "번역할 곳 고르기";
@@ -22,7 +20,7 @@ class AreaPicker : Form
     }
 
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x80; return cp; } }
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Overlay.Add(this); }
 
     protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { dragging = false; Close(); } }
     protected override void OnMouseDown(MouseEventArgs e)

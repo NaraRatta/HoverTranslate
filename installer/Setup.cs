@@ -86,6 +86,7 @@ class Setup : Form
     static void Install(string dir, bool link, Action<int> progress)
     {
         Directory.CreateDirectory(dir);
+        if (Installed.Locked()) throw new IOException(Installed.LockedText);
         Installed.Stop(dir);
         string list = Path.Combine(dir, Installed.List);
         var old = File.Exists(list) ? File.ReadAllLines(list).ToList() : new List<string>();
@@ -150,7 +151,7 @@ class Setup : Form
             }
             return 1;
         }
-        if (args.Contains("--run")) Start(dir, "--background --updated");
+        if (args.Contains("--run")) Start(dir, "--updated");
         return 0;
     }
 }

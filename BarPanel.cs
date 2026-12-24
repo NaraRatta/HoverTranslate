@@ -59,7 +59,6 @@ class BarPanel : Form
 
     static readonly Color Back = Color.FromArgb(32, 33, 36), Field = Color.FromArgb(44, 46, 50), Dim = Color.FromArgb(189, 193, 198);
 
-    readonly bool capturable;
     readonly Timer anim = new Timer { Interval = 15 }, typing = new Timer { Interval = 600 };
     readonly LineBox srcBox = Ready(Color.FromArgb(210, 214, 220));
     readonly LineBox dstBox = Ready(Color.White);   // 언어별로 색을 나눠 보인다
@@ -92,9 +91,8 @@ class BarPanel : Form
     public event Action TargetEdited;           // 사용자가 번역을 고쳤을 때
     public event Action Dismissed;
 
-    public BarPanel(bool capturable)
+    public BarPanel()
     {
-        this.capturable = capturable;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -184,7 +182,7 @@ class BarPanel : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11);
+        Overlay.Add(this);
     }
     protected override void WndProc(ref Message m)
     {
@@ -309,9 +307,10 @@ class BarPanel : Form
 
     void GrabTaskbar()
     {
+        var r = Native.TaskbarOn(screen);
+        if (Overlay.Shown && Visible && bar != null && r.Size == bar.Size) return;   // 떠 있는 우리 창이 찍히지 않게 앞서 찍은 것을 쓴다
         if (bar != null) { bar.Dispose(); bar = null; }
         barH = 0;
-        var r = Native.TaskbarOn(screen);
         if (r.IsEmpty) return;   // 숨겨졌거나 전체 화면이면 화면 맨 아래에서 올라온다
         try { bar = Reader.Capture(r); barH = r.Height; }
         catch (System.ComponentModel.Win32Exception) { }

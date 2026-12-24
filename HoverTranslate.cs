@@ -97,6 +97,8 @@ class Settings
     public Dictionary<string, Color> Colors = new Dictionary<string, Color>();   // 섞인 글의 번역본에서 언어별 색(바꾼 것만)
     static readonly int[] Palette = { 0x8AB4F8, 0xF48FB1, 0xFDD663, 0xFCAD70, 0x81C995, 0xC58AF9, 0x78D9EC, 0xFF8A80, 0xAED581, 0x9FA8DA };
     public Color ColorOf(string lang) { Color c; if (Colors.TryGetValue(lang, out c)) return c; int i = Array.FindIndex(Languages.All, l => l.Code == lang); return Color.FromArgb(255, Color.FromArgb(Palette[Math.Max(0, i) % Palette.Length])); }
+    public bool InCapture = true;   // 번역 창을 녹화·화면 공유에 보일지
+    public bool AsAdmin;         // [시작]을 누르면 관리자 권한으로 켤지
     public DateTime UpdateAt;   // 새 버전을 마지막으로 확인한 때
     public string ComposeFrom = "ko", ComposeTo = "en";   // 입력 번역 창의 두 언어
     public HashSet<string> Skip = new HashSet<string>();   // 번역하지 않을 앱의 실행 파일 이름
@@ -145,6 +147,8 @@ class Settings
                 if (kv[0] == "history") s.KeepHistory = kv[1] != "0";
                 if (kv[0] == "skip") s.Skip = new HashSet<string>(kv[1].Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
                 if (kv[0] == "mode") s.Mode = kv[1] == "bubble" || kv[1] == "pinned" ? kv[1] : "bar";
+                if (kv[0] == "inCapture") s.InCapture = kv[1] == "1";
+                if (kv[0] == "asAdmin") s.AsAdmin = kv[1] == "1";
                 if (kv[0] == "ctrlOnly") s.CtrlOnly = kv[1] == "1";
                 int d;
                 if (kv[0] == "barDelay" && int.TryParse(kv[1].Replace(".", ""), out d) && d >= 1 && d <= 99) s.BarDelay = d;
@@ -173,7 +177,7 @@ class Settings
         var lines = new List<string> { "target=" + Target, "ctrlOnly=" + (CtrlOnly ? "1" : "0"), "mode=" + Mode, "read=" + Read, "modelDir=" + ModelDir, "barDelay=" + BarDelay / 10 + "." + BarDelay % 10 };
         lines.AddRange(Hotkeys.Actions.Select(a => { Hotkey k; Keys.TryGetValue(a, out k); return "key." + a + "=" + k; })); lines.Add("compose=" + ComposeFrom + "," + ComposeTo);
         lines.AddRange(Colors.Select(c => "color." + c.Key + "=#" + (c.Value.ToArgb() & 0xFFFFFF).ToString("X6")));
-        lines.Add("updateAt=" + UpdateAt.Ticks);
+        lines.Add("updateAt=" + UpdateAt.Ticks); lines.Add("inCapture=" + (InCapture ? "1" : "0")); lines.Add("asAdmin=" + (AsAdmin ? "1" : "0"));
         lines.Add("history=" + (KeepHistory ? "1" : "0")); lines.Add("skip=" + string.Join("|", Skip));
         if (!Pinned.IsEmpty) lines.Add("pinned=" + Pinned.X + "," + Pinned.Y + "," + Pinned.Width + "," + Pinned.Height);
         lines.AddRange(On.Select(o => "lang." + o.Key + "=" + (o.Value ? "1" : "0") + "," + Model(o.Key) + "," + (NotAuto.Contains(o.Key) ? "0" : "1")));
@@ -296,7 +300,7 @@ class Reader
     public static Bitmap Capture(Rectangle r)
     {
         var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb);
-        try { using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size); }
+        try { using (var g = Graphics.FromImage(bmp)) { g.CopyFromScreen(r.Location, Point.Empty, r.Size); foreach (var o in Overlay.Over(r)) g.FillRectangle(Brushes.Black, o); } }
         catch { bmp.Dispose(); throw; }
         return bmp;
     }
@@ -844,12 +848,10 @@ class Popup : Form
     Font headFont, bodyFont;
     float scale = 0;
     Rectangle headR, subR, bodyR;
-    readonly bool capturable;
     const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.Left;
 
-    public Popup(bool capturable)
+    public Popup()
     {
-        this.capturable = capturable;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -876,7 +878,7 @@ class Popup : Form
     {
         base.OnHandleCreated(e);
         // 말풍선 자신이 다시 인식되지 않도록 화면 캡처에서 뺀다.
-        if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11);
+        Overlay.Add(this);
     }
 
     public void ShowAt(Rectangle anchor, Point cursor, string head, string sub, string body, bool above = false, List<Tint> colors = null)
@@ -940,11 +942,9 @@ class Popup : Form
 // ---------- 인식 영역 테두리 ----------
 class FocusFrame : Form
 {
-    readonly bool capturable;
 
-    public FocusFrame(bool capturable)
+    public FocusFrame()
     {
-        this.capturable = capturable;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
@@ -961,12 +961,13 @@ class FocusFrame : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (!capturable) Native.SetWindowDisplayAffinity(Handle, 0x11);
+        Overlay.Add(this);
     }
 
+    public int Line { get; private set; }   // 테두리 굵기
     public void ShowAround(Rectangle text, float scale)
     {
-        int gap = (int)(4 * scale), line = Math.Max(2, (int)(2 * scale));
+        int gap = (int)(4 * scale), line = Line = Math.Max(2, (int)(2 * scale));
         text.Inflate(gap + line, gap + line);
         if (Visible && Bounds == text) return;
         // 테두리만 남기고 가운데는 뚫는다.
@@ -1016,30 +1017,29 @@ class App : Form
     string shownText = "", shownWord = "", copyText = "";
     Rectangle anchor;
 
-    readonly bool capturable;
-    public App(Settings cfg, Point? fixedCursor, bool capturable, bool direct, bool quiet)
+    public App(Settings cfg, Point? fixedCursor, bool direct, bool quiet, bool updated)
     {
-        this.capturable = capturable;
         this.cfg = cfg;
         this.fixedCursor = fixedCursor;
-        popup = new Popup(capturable);
-        panel = new BarPanel(capturable);
-        frame = new FocusFrame(capturable);
+        popup = new Popup();
+        panel = new BarPanel();
+        frame = new FocusFrame();
         panel.RowChosen += t => copyText = t;
         panel.Dismissed += () => Reset();
         panel.OtherAsked += () => { var ignored = Again(); };
         panel.TargetEdited += () => Edited(panel.SourceText, panel.TargetText);
         panel.SourceEdited += async t => await Retranslate(t);
         panel.WordClicked += async (w, r) => await ShowWord(w, r);
-        pinned = new PinnedForm(capturable);
+        pinned = new PinnedForm();
         pinned.Moved += r => { this.cfg.Pinned = r; if (settings != null) settings.PinnedMoved(r); this.cfg.Save(); };
-        compose = new ComposeForm(capturable, async (t, from, to, stop) => (await translator.TranslateTextAsync(t, from, to, stop)).Text);
+        compose = new ComposeForm(async (t, from, to, stop) => (await translator.TranslateTextAsync(t, from, to, stop)).Text);
         compose.LanguagesChosen += (a, b) => { this.cfg.ComposeFrom = a; this.cfg.ComposeTo = b; this.cfg.Save(); };
         hotkeys.Pressed += OnHotkey;
         BuildTray();
         Notice.Fallback = (t, m) => tray.ShowBalloonTip(8000, t, m, ToolTipIcon.Error);
         reader.Configure(cfg); translator.Configure(cfg);
         if (direct) Begin(quiet); else OpenSettings();
+        if (updated && settings != null) settings.Front("업데이트했습니다. 시작을 누르면 번역이 켜집니다.");
         timer.Tick += async (s, e) => await Tick();
         timer.Start();
         // 켤 때 하루 한 번만 새 버전을 확인한다.
@@ -1124,7 +1124,7 @@ class App : Form
         settings.Saved += next =>
         {
             next.Pinned = cfg.Pinned; next.CtrlOnly = cfg.CtrlOnly; next.Target = cfg.Target; next.ComposeFrom = cfg.ComposeFrom; next.ComposeTo = cfg.ComposeTo; next.UpdateAt = cfg.UpdateAt;
-            cfg = next; cfg.Save();
+            cfg = next; cfg.Save(); Overlay.Show(testShown || cfg.InCapture);
             reader.Configure(cfg); translator.Configure(cfg);
         };
         settings.UpdateAsked += () => { var ignored = Updater.Check(true, false, Quit); };
@@ -1134,6 +1134,11 @@ class App : Form
         settings.FormClosed += (s, e) =>
         {
             settings.Dispose(); settings = null; preview = false;
+            if (go && cfg.AsAdmin && !Admin.Me)
+            {
+                if (Admin.Restart()) { Quit(); return; }
+                Notice.Show("일반 권한으로 시작했습니다", "관리자 권한 게임이 앞에 있을 때는 단축키가 되지 않습니다.");
+            }
             if (go) Begin();
             else if (!started) Quit();   // 처음 창을 그냥 닫으면 끝낸다
             else { translator.Configure(cfg); Reset(); SyncPinned(); SyncKeys(); }
@@ -1316,7 +1321,7 @@ class App : Form
     {
         if (!started || settings != null || picker != null) return;
         Reset();
-        picker = new AreaPicker(capturable);
+        picker = new AreaPicker();
         picker.FormClosed += (s, e) => picker = null;
         picker.Picked += async r => await TranslateArea(r);
         picker.Show();
@@ -1404,10 +1409,23 @@ class App : Form
         if (now > holdUntil) Reset();
     }
 
+    // 관리자 권한 창이 앞에 있으면 단축키가 눌려도 알 수 없다. 까닭을 한 번만 알려준다.
+    DateTime lookedAt; int adminFor; bool told;
+    void WarnAdmin()
+    {
+        if (told || Admin.Me || !started || settings != null || (DateTime.UtcNow - lookedAt).TotalSeconds < 2 || cfg.Keys.Values.All(k => k == null)) return;
+        lookedAt = DateTime.UtcNow;
+        string name = Admin.Owner(Native.GetForegroundWindow());
+        adminFor = name == null ? 0 : adminFor + 1;
+        if (adminFor < 4) return;
+        told = true;
+        Notice.Show("이 앱에서는 단축키가 되지 않습니다", name + "이(가) 관리자 권한으로 실행 중입니다. 설정을 열어 " + (cfg.AsAdmin ? "" : "'관리자 권한 게임에서도 쓰기'를 켜고 ") + "[시작]을 누르면 쓸 수 있습니다.");
+    }
+
     async Task Tick()
     {
         History.Flush(false);
-        hotkeys.Check();
+        hotkeys.Check(); WarnAdmin();
         if (picker != null || compose.Visible || opening) return;
         if (holding && settings == null) { Hold(Cursor.Position, DateTime.UtcNow); return; }
         if (!enabled || !started || settings != null) return;
@@ -1510,7 +1528,7 @@ class App : Form
         {
             // 스크롤 등으로 화면이 바뀐 경우에만 다시 읽는다.
             px = Reader.Pixels(shot);
-            if (lastPixels != null && px.SequenceEqual(lastPixels)) return;
+            if (lastPixels != null && Overlay.Same(px, lastPixels, region)) return;
             lastPixels = px;
             var tall = Reader.RegionAt(p, Native.ScaleAt(p), 1500);
             if (reader.Paddle)
@@ -1540,6 +1558,8 @@ class App : Form
         bool usable = hit != null && (hit.Text.Count(char.IsLetter) >= 2 || hit.Text.Any(Script.Han)) && !OnHangul(hit) && Prepare(hit);
         if (moving) { if (Settle(hit, usable)) { var job2 = Translate(hit, p, false); } return; }
         if (!usable) { LeaveText(); return; }
+        // 우리 창이 캡처에 나오면 문단의 아래쪽이 그 창에 가려 짧게 읽힐 수 있다.
+        if (Overlay.Shown && Showing && Overlay.Over(region).Count > 0 && shownText.Contains(hit.Text) && Rectangle.Intersect(hit.Bounds, anchor).Height > 0) return;
         if (hit.Text == shownText && (pending || ((BarMode || hit.Word == shownWord) && Showing))) return;
         // 같은 글을 다시 읽어 한두 글자만 다르면, 하던 번역은 계속하고 떠 있는 결과는 새 결과가 나올 때까지 둔다.
         bool again = Similar(hit.Text, shownText) && Rectangle.Intersect(hit.Bounds, anchor).Height > 0;
@@ -1759,18 +1779,26 @@ class App : Form
         Notice.ErrorOnce("문제가 생겼지만 계속 실행합니다", "같은 일이 반복되면 앱 폴더의 error.txt를 개발자에게 보내 주세요.");
     }
 
+    static bool testShown;   // 시험용: --capturable
+
     [STAThread]
     static void Main(string[] args)
     {
         if (args.Length == 5 && args[0] == "--uninstall-now") { Application.EnableVisualStyles(); Installed.Finish(args); return; }
         if (args.Contains("--uninstall")) { Application.EnableVisualStyles(); Installed.Uninstall(args.Contains("--silent"), args.Contains("--all")); return; }
         // 시험용: --at X,Y (커서 대신 쓸 좌표), --capturable (말풍선이 스크린샷에 찍히게)
-        Point? at = null; bool cap = args.Contains("--capturable");
+        Point? at = null; testShown = args.Contains("--capturable");
         int i = Array.IndexOf(args, "--at");
         if (i >= 0 && i + 1 < args.Length) { var xy = args[i + 1].Split(','); at = new Point(int.Parse(xy[0]), int.Parse(xy[1])); }
 
-        bool first;
-        using (var mutex = new Mutex(true, "HoverTranslate.SingleInstance", out first))
+        // 관리자 권한으로 다시 켜는 중이면 앞의 앱이 꺼질 때까지 기다린다.
+        int af = Array.IndexOf(args, "--after"), pid;
+        if (af >= 0 && af + 1 < args.Length && int.TryParse(args[af + 1], out pid)) try { using (var old = System.Diagnostics.Process.GetProcessById(pid)) old.WaitForExit(10000); } catch (ArgumentException) { }
+
+        bool first; Mutex mutex = null;
+        try { mutex = new Mutex(true, "HoverTranslate.SingleInstance", out first); }
+        catch (UnauthorizedAccessException) { first = false; }   // 관리자 권한으로 켜 둔 앱이 있다
+        using (mutex)
         {
             bool background = args.Contains("--background");   // 컴퓨터를 켤 때 자동으로 실행됨: 창을 띄우지 않는다
             if (!first && background) return;
@@ -1792,6 +1820,7 @@ class App : Form
             cfg.FillDefaults(); Packs.Load(); History.Load();
             bool direct = m >= 0 && m + 1 < args.Length;
             if (direct) cfg.Mode = args[m + 1];
+            Overlay.Show(testShown || cfg.InCapture);
             AutoStart.Repair();
             int ut = Array.IndexOf(args, "--update-server");
             if (ut >= 0 && ut + 1 < args.Length && args[ut + 1].StartsWith("http://127.0.0.1:")) Updater.TestServer = args[ut + 1];
@@ -1803,7 +1832,7 @@ class App : Form
                     if (get.ShowDialog() != DialogResult.OK) return;
                     cfg.ModelDir = get.Dir; cfg.Save();
                 }
-            var app = new App(cfg, at, cap, direct || background, background);
+            var app = new App(cfg, at, direct || background || args.Contains("--start"), background, args.Contains("--updated"));
             if (args.Contains("--updated")) { var ignored = Updater.Finished(); }
             Application.Run(app);
         }
