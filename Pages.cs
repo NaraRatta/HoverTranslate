@@ -51,9 +51,12 @@ class PackPage : Page
     readonly Timer typing = new Timer { Interval = 700 };
     Pack now; string pending; bool filling;
 
-    public PackPage(Settings cfg, float scale) : base(scale)
+    public PackPage(Settings cfg, float scale, Action<bool> suggest) : base(scale)
     {
         this.cfg = cfg;
+        var ask = new CheckBox { Text = "읽는 글의 분야를 알아보고 묶음 추천하기", Checked = cfg.Suggest, Bounds = new Rectangle(S(660), S(14), S(280), S(24)) };
+        ask.CheckedChanged += (o, e) => { cfg.Suggest = ask.Checked; if (ask.Checked) global::Suggest.Forget(); suggest(ask.Checked); Say(ask.Checked ? "분야를 알아보면 화면 오른쪽 아래에서 물어봅니다. 읽은 글은 밖으로 보내지 않습니다." : "이제 묶음을 추천하지 않습니다."); };
+        Controls.Add(ask);
         L("번역보조", F(16, true), Ink, 20, 14, 300, 26);
         L("파일 하나에 낱말을 여러 개 적어 두고, 체크해서 켜고 끕니다. (한꺼번에 " + Packs.MaxOn + "개까지) 켠 파일의 낱말이 글에 있으면 적어 둔 말로 번역합니다.", F(12), Grey, 20, 42, 900, 18);
         list = Table("번역보조 목록", 20, 72, 334, 436, "이름", 206, "낱말", 54, "종류", 52);
