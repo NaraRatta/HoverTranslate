@@ -286,6 +286,7 @@ Blood Lodge = 피의 오두막
 Gas Heaven = 가스 헤븐
 Disturbed Ward = 동요하는 병동
 Huntress Lullaby = 사냥꾼의 자장가
+Cursed Tape = 저주받은 테이프
 
 [일본어]
 パーク = 기술

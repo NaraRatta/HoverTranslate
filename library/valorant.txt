@@ -146,6 +146,7 @@ gun buddy = 총기 장식
 "windup" = 발동 대기시간
 TL;DR = 요약
 Pick'Em = 승부의 신
+Kingdom Credits = 킹덤 크레딧
 
 [일본어]
 チェンバー = 체임버
