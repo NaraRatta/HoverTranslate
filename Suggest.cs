@@ -111,7 +111,8 @@ class SuggestCard : Form
 {
     class Key : Button { public Key() { SetStyle(ControlStyles.Selectable, false); } }
 
-    static readonly Color Back = Color.FromArgb(32, 33, 36), Line = Color.FromArgb(95, 99, 104), Dim = Color.FromArgb(189, 193, 198), Blue = Color.FromArgb(138, 180, 248);
+    static readonly Color Back = Color.FromArgb(32, 33, 36), Line = Color.FromArgb(95, 99, 104), Ink = Color.White, Soft = Color.FromArgb(218, 220, 224), Blue = Color.FromArgb(138, 180, 248), BlueOver = Color.FromArgb(174, 203, 250), OnBlue = Color.FromArgb(32, 33, 36), Plate = Color.FromArgb(60, 64, 67), PlateOver = Color.FromArgb(80, 84, 88);
+    const int Wide = 400, Edge = 20, Full = Wide - Edge * 2, Third = (Full - 16) / 3;
     const int StayMs = 10000, DoneMs = 4000;
     readonly System.Windows.Forms.Timer life = new System.Windows.Forms.Timer { Interval = 200 };
     LibraryItem item; float s = 1; int left, my; Rectangle over;
@@ -141,16 +142,17 @@ class SuggestCard : Form
     void Ask()
     {
         bool have = item.Mine != null;
-        Begin(Field(item) + " 글 같아요", "번역보조 '" + item.Name + "' 묶음(낱말 " + item.Count.ToString("N0") + "개)을 " + (have ? "켜면" : "받으면") + " 용어가 더 정확해져요.", StayMs);
+        Begin(Field(item) + " 글 같아요", "용어 " + item.Count.ToString("N0") + "개를 더 정확하게 번역할 수 있어요.", StayMs);
         int y = body;
-        if (have) { Put("켜기", true, 16, y, 164, () => TurnOn()); Put("나중에", false, 188, y, 164, CloseNow); y += 42; Put("번역보조 설정", false, 16, y, 336, Setup); }
+        Put(have ? "켜기" : "받아서 켜기", true, Edge, y, Full, TurnOn); y += 50;
+        if (have) { Put("번역보조 설정", false, Edge, y, (Full - 8) / 2, Setup); Put("나중에", false, Edge + (Full + 8) / 2, y, (Full - 8) / 2, CloseNow); }
         else
         {
-            Put("받아서 켜기", true, 16, y, 164, () => TurnOn()); Put("다운만 받기", false, 188, y, 164, () => { var ignored = Receive(false, null); }); y += 42;
-            Put("나중에", false, 16, y, 164, CloseNow); Put("번역보조 설정", false, 188, y, 164, Setup);
+            Put("다운만 받기", false, Edge, y, Third, () => { var ignored = Receive(false, null); });
+            Put("번역보조 설정", false, Edge + Third + 8, y, Third, Setup); Put("나중에", false, Edge + (Third + 8) * 2, y, Third, CloseNow);
         }
-        Link("이 분야는 묻지 않기", y + 42, () => { Suggest.Never(item); CloseNow(); });
-        Finish(y + 72);
+        Link("이 분야는 묻지 않기", y + 52, () => { Suggest.Never(item); CloseNow(); });
+        Finish(y + 86);
     }
 
     void Setup() { CloseNow(); if (SettingsAsked != null) SettingsAsked(); }
@@ -159,17 +161,17 @@ class SuggestCard : Form
     {
         if (!Packs.Full) { var ignored = Receive(true, null); return; }
         // 켤 수 있는 만큼 켜 두었으면 끌 묶음을 고른다.
-        Begin("어느 묶음을 끌까요?", "한꺼번에 " + Packs.MaxOn + "개까지 켤 수 있어요. 고른 것을 끄고 '" + item.Name + "'을(를) 켭니다.", StayMs * 2);
+        Begin("어느 묶음을 끌까요?", Packs.MaxOn + "개까지만 켤 수 있어요. 끌 묶음을 골라 주세요.", StayMs * 2);
         int y = body;
-        foreach (var p in Packs.All.Where(p => p.On).ToList()) { var old = p; Put(old.Name, false, 16, y, 336, () => { var ignored = Receive(true, old); }); y += 38; }
-        Link("취소", y + 2, () => Ask());
-        Finish(y + 32);
+        foreach (var p in Packs.All.Where(p => p.On).ToList()) { var old = p; Put(old.Name, false, Edge, y, Full, () => { var ignored = Receive(true, old); }); y += 48; }
+        Link("취소", y + 4, () => Ask());
+        Finish(y + 38);
     }
 
     async Task Receive(bool on, Pack off)
     {
         int mine = my; var i = item; bool have = i.Mine != null;
-        if (!have) { Begin("받는 중…", "'" + i.Name + "' 묶음을 받고 있어요.", -1); Finish(body); }
+        if (!have) { Begin("받는 중…", "'" + i.Name + "' 묶음을 받고 있어요.", -1); Finish(body + 4); }
         string error = null; Pack p = null;
         try { p = await Suggest.Get(i); }
         catch (InvalidDataException x) { error = x.Message; }
@@ -183,10 +185,10 @@ class SuggestCard : Form
         if (IsDisposed || mine != my) return;
         if (error != null)
         {
-            Begin("받지 못했어요", error, StayMs); Put("다시 하기", true, 16, body, 164, () => { var ignored = Receive(on, off); }); Put("닫기", false, 188, body, 164, CloseNow); Finish(body + 46); return;
+            Begin("받지 못했어요", error, StayMs); Put("다시 하기", true, Edge, body, (Full - 8) / 2, () => { var ignored = Receive(on, off); }); Put("닫기", false, Edge + (Full + 8) / 2, body, (Full - 8) / 2, CloseNow); Finish(body + 60); return;
         }
-        Begin(!on ? "받아 두었어요" : p.On ? "켰어요" : "켜지 못했어요", !on ? "번역보조 설정에서 켜면 쓸 수 있어요." : p.On ? "'" + p.Name + "' 묶음이 다음 번역부터 적용됩니다." + (ok ? "" : " 저장하지 못해 앱을 다시 켜면 돌아갑니다.") : Packs.Limit, DoneMs);
-        Finish(body);
+        Begin(!on ? "받아 두었어요" : p.On ? "묶음을 켰어요" : "켜지 못했어요", !on ? "번역보조 설정에서 켜면 쓸 수 있어요." : p.On ? "다음 번역부터 적용됩니다." + (ok ? "" : " 저장하지 못해 앱을 다시 켜면 돌아갑니다.") : Packs.Limit, DoneMs);
+        Finish(body + 4);
     }
 
     // ---- 카드 그리기 ----
@@ -196,31 +198,31 @@ class SuggestCard : Form
         left = stay; s = Native.ScaleAt(Cursor.Position);
         SuspendLayout();
         foreach (var c in Controls.Cast<Control>().ToList()) { Controls.Remove(c); if (IsHandleCreated) BeginInvoke((Action)c.Dispose); else c.Dispose(); }   // 지금 눌린 단추일 수 있어 조금 뒤에 버린다
-        var bold = new Font("Malgun Gothic", 15 * s, FontStyle.Bold, GraphicsUnit.Pixel); var small = new Font("Malgun Gothic", 13 * s, GraphicsUnit.Pixel);
-        var head = new Label { Text = title, Font = bold, ForeColor = Color.White, UseMnemonic = false, AutoEllipsis = true, Bounds = new Rectangle(S(14), S(12), S(306), S(24)) };
-        int h = TextRenderer.MeasureText(text, small, new Size(S(336), 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-        var about = new Label { Text = text, Font = small, ForeColor = Dim, UseMnemonic = false, Bounds = new Rectangle(S(14), S(40), S(342), h + S(4)) };
+        var bold = new Font("Malgun Gothic", 18 * s, FontStyle.Bold, GraphicsUnit.Pixel); var small = new Font("Malgun Gothic", 15 * s, GraphicsUnit.Pixel);
+        var head = new Label { Text = title, Font = bold, ForeColor = Ink, UseMnemonic = false, AutoEllipsis = true, Bounds = new Rectangle(S(Edge - 3), S(17), S(Full - 26), S(28)) };
+        int h = TextRenderer.MeasureText(text, small, new Size(S(Full), 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+        var about = new Label { Text = text, Font = small, ForeColor = Soft, UseMnemonic = false, Bounds = new Rectangle(S(Edge - 3), S(50), S(Full + 6), h + S(4)) };
         Controls.Add(head); Controls.Add(about);
-        var x = Put("✕", false, 328, 8, 30, CloseNow); x.FlatAppearance.BorderSize = 0; x.AccessibleName = "닫기"; x.Height = S(28);
-        body = (int)((about.Bottom + S(10)) / s) + 1;
+        var x = Put("✕", false, Wide - 42, 12, 32, CloseNow); x.BackColor = Back; x.AccessibleName = "닫기"; x.Height = S(32);
+        body = (int)((about.Bottom + S(14)) / s) + 1;
     }
 
     Button Put(string text, bool main, float x, float y, float w, Action click)
     {
-        var b = new Key { Text = text, FlatStyle = FlatStyle.Flat, UseMnemonic = false, AutoEllipsis = true, Font = new Font("Malgun Gothic", 13 * s, GraphicsUnit.Pixel), Bounds = new Rectangle(S(x), S(y), S(w), S(34)), BackColor = main ? Blue : Back, ForeColor = main ? Back : Color.White, Cursor = Cursors.Hand };
-        b.FlatAppearance.BorderColor = main ? Blue : Line; b.FlatAppearance.MouseOverBackColor = main ? Color.FromArgb(174, 203, 250) : Color.FromArgb(60, 64, 67); b.FlatAppearance.MouseDownBackColor = main ? Blue : Line;
+        var b = new Key { Text = text, FlatStyle = FlatStyle.Flat, UseMnemonic = false, AutoEllipsis = true, Font = new Font("Malgun Gothic", (main ? 15 : 14) * s, main ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel), Bounds = new Rectangle(S(x), S(y), S(w), S(main ? 42 : 40)), BackColor = main ? Blue : Plate, ForeColor = main ? OnBlue : Ink, Cursor = Cursors.Hand };
+        b.FlatAppearance.BorderSize = 0; b.FlatAppearance.MouseOverBackColor = main ? BlueOver : PlateOver; b.FlatAppearance.MouseDownBackColor = main ? Blue : Line;
         b.Click += (o, e) => click(); Controls.Add(b); return b;
     }
 
     void Link(string text, float y, Action click)
     {
-        var l = new Label { Text = text, Font = new Font("Malgun Gothic", 12 * s, FontStyle.Underline, GraphicsUnit.Pixel), ForeColor = Dim, AutoSize = true, Location = new Point(S(14), S(y)), Cursor = Cursors.Hand };
+        var l = new Label { Text = text, Font = new Font("Malgun Gothic", 13 * s, FontStyle.Underline, GraphicsUnit.Pixel), ForeColor = Soft, AutoSize = true, Location = new Point(S(Edge - 3), S(y)), Cursor = Cursors.Hand };
         l.Click += (o, e) => click(); Controls.Add(l);
     }
 
     void Finish(float height)
     {
-        ClientSize = new Size(S(368), S(height)); ResumeLayout(); Invalidate();
+        ClientSize = new Size(S(Wide), S(height)); ResumeLayout(); Invalidate();
         Place(over); if (!Visible) Show();
         Native.SetWindowPos(Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x13); life.Start();
     }
