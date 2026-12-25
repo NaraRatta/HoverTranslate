@@ -64,12 +64,13 @@ class LibraryItem
 
 static class Library
 {
-    const string Index = "index.tsv", Head = "HoverTranslate library 1";
+    public const string Index = "index.tsv", TopicsName = "topics.tsv";
+    const string Head = "HoverTranslate library 1";
     static string Base { get { return Latest.TestServer != null ? Latest.TestServer + "/library/" : "https://raw.githubusercontent.com/" + Latest.Repo + "/main/library/"; } }
 
-    static async Task<string> Fetch(string name, CancellationToken stop)
+    public static async Task<string> Fetch(string name, CancellationToken stop)
     {
-        using (var http = Latest.Client())
+        using (var http = Latest.Client(true))
         {
             http.MaxResponseContentBufferSize = Packs.MaxBytes;
             using (var res = await http.GetAsync(Base + name, stop)) { res.EnsureSuccessStatusCode(); return new UTF8Encoding(false, true).GetString(await res.Content.ReadAsByteArrayAsync()).TrimStart('\uFEFF'); }
@@ -78,7 +79,10 @@ static class Library
 
     public static async Task<List<LibraryItem>> List(CancellationToken stop) { return Parse(await Fetch(Index, stop)); }
 
-    static List<LibraryItem> Parse(string text)
+    // 목록의 마지막 줄에 적힌 분야 목록의 표시. 분야 목록은 이것이 달라졌을 때만 다시 받는다. 없으면 null
+    public static string TopicsMark(string index) { return index.Replace("\r", "").Split('\n').Select(Table.Cells).Where(c => c.Length == 2 && c[0] == TopicsName).Select(c => c[1]).FirstOrDefault(); }
+
+    public static List<LibraryItem> Parse(string text)
     {
         var rows = text.Replace("\r", "").Split('\n'); if (rows[0] != Head) throw new InvalidDataException("목록을 읽지 못했습니다.");
         var list = new List<LibraryItem>(); int n;
@@ -114,6 +118,18 @@ static class Library
         string problems = Path.Combine(dir, "problems.txt");
         if (bad.Count > 0) { File.WriteAllLines(problems, bad, new UTF8Encoding(true)); return false; }
         File.Delete(problems);
+        // 분야 목록: 이미 적힌 묶음의 줄은 그대로 두고, 새 묶음은 묶음의 낱말로 만든다.
+        string topics = Path.Combine(dir, TopicsName);
+        var packs = Directory.GetFiles(dir, "*.txt").Where(f => Path.GetFileName(f) != "problems.txt").OrderBy(f => f, StringComparer.Ordinal).ToList();
+        var old = !File.Exists(topics) ? new List<string>() : File.ReadAllLines(topics, Encoding.UTF8).Skip(1).ToList();
+        var lines = new List<string> { Topics.Head };
+        foreach (var f in packs)
+        {
+            string name = Path.GetFileName(f); var have = old.Where(l => l.StartsWith(name + "\t")).ToList();
+            lines.AddRange(have.Count > 0 ? have : Topics.Rows(name, Pack.Parse(Packs.Read(f), "").Terms));
+        }
+        string made = string.Join("\n", lines) + "\n"; File.WriteAllText(topics, made, new UTF8Encoding(false));
+        rows.Add(Table.Row(TopicsName, Packs.Mark(made)));
         File.WriteAllText(Path.Combine(dir, Index), string.Join("\n", rows) + "\n", new UTF8Encoding(false));
         return true;
     }
@@ -173,7 +189,7 @@ class LibraryForm : Form
     static string State(LibraryItem i)
     {
         var p = i.Mine;
-        return p == null ? "" : Packs.Mark(p.Text) == i.Mark ? "받음" : p.FromMark == i.Mark ? "고쳐 씀" : "새 버전";
+        return p == null ? Suggest.Offered(i.File) ? "추천" : "" : Packs.Mark(p.Text) == i.Mark ? "받음" : p.FromMark == i.Mark ? "고쳐 씀" : "새 버전";
     }
 
     async void Begin()
@@ -192,13 +208,13 @@ class LibraryForm : Form
         string q = find.Text; select = select ?? Now;
         // 처음에는 논문용과 이미 받은 것만 보여 주고, 나머지는 찾을 때만 보여 준다.
         bool idle = LibraryItem.Idle(q);
-        var hits = items.Select(i => new { Item = i, Rank = !idle ? i.Match(q) : i.Mine != null ? 1 : i.Paper ? 0 : -1 }).Where(x => x.Rank >= 0).OrderBy(x => x.Rank).ThenBy(x => x.Item.Name, StringComparer.CurrentCulture).Select(x => x.Item).ToList();
+        var hits = items.Select(i => new { Item = i, Rank = !idle ? i.Match(q) : Suggest.Offered(i.File) && i.Mine == null ? 0 : i.Mine != null ? 2 : i.Paper ? 1 : -1 }).Where(x => x.Rank >= 0).OrderBy(x => x.Rank).ThenBy(x => x.Item.Name, StringComparer.CurrentCulture).Select(x => x.Item).ToList();
         list.BeginUpdate(); list.Items.Clear();
         foreach (var i in hits) list.Items.Add(new ListViewItem(new[] { i.Name, i.English, i.LangText, i.Count.ToString(), State(i) }) { Tag = i });
         list.EndUpdate();
         int at = Math.Max(0, hits.IndexOf(select));
         if (hits.Count > 0) { list.Items[at].Selected = list.Items[at].Focused = true; list.EnsureVisible(at); }
-        if (!busy) note.Text = idle ? "논문용 묶음과 이미 받은 묶음입니다. 게임 묶음은 위 칸에 게임 이름을 넣으면 나옵니다."
+        if (!busy) note.Text = idle ? "추천 묶음, 논문용 묶음, 이미 받은 묶음입니다. 게임 묶음은 위 칸에 게임 이름을 넣으면 나옵니다."
             : hits.Count == 0 ? "'" + q.Trim() + "'이(가) 들어간 묶음이 아직 없습니다. [새로 만들기]로 직접 만들 수 있습니다." : hits.Count + "개를 찾았습니다.";
         Pick();
     }

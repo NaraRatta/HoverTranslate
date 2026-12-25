@@ -93,6 +93,7 @@ class Settings
     public int BarDelay = 8;         // 화면 아래 방식에서 기다리는 시간(0.1초 단위)
     public Rectangle Pinned;         // 상시 창 자리
     public bool KeepHistory = true;
+    public bool Suggest = true;      // 읽는 글의 분야를 알아보고 번역보조 묶음을 추천할지
     public Dictionary<string, Hotkey> Keys = new Dictionary<string, Hotkey> { { "compose", new Hotkey { Mods = Hotkey.RightCtrl, Key = 0xBF } }, { "second", new Hotkey { Key = 0x13 } } };   // 없는 것은 단축키 없음
     public Dictionary<string, Color> Colors = new Dictionary<string, Color>();   // 섞인 글의 번역본에서 언어별 색(바꾼 것만)
     static readonly int[] Palette = { 0x8AB4F8, 0xF48FB1, 0xFDD663, 0xFCAD70, 0x81C995, 0xC58AF9, 0x78D9EC, 0xFF8A80, 0xAED581, 0x9FA8DA };
@@ -144,6 +145,7 @@ class Settings
                 long at; if (kv[0] == "updateAt" && long.TryParse(kv[1], out at) && at > 0 && at < DateTime.MaxValue.Ticks) s.UpdateAt = new DateTime(at);
                 int rgb;
                 if (kv[0].StartsWith("color.") && kv[1].Length == 7 && int.TryParse(kv[1].Substring(1), System.Globalization.NumberStyles.HexNumber, null, out rgb)) s.Colors[kv[0].Substring(6)] = Color.FromArgb(255, Color.FromArgb(rgb));
+                if (kv[0] == "suggest") s.Suggest = kv[1] != "0";
                 if (kv[0] == "history") s.KeepHistory = kv[1] != "0";
                 if (kv[0] == "skip") s.Skip = new HashSet<string>(kv[1].Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
                 if (kv[0] == "mode") s.Mode = kv[1] == "bubble" || kv[1] == "pinned" ? kv[1] : "bar";
@@ -178,7 +180,7 @@ class Settings
         lines.AddRange(Hotkeys.Actions.Select(a => { Hotkey k; Keys.TryGetValue(a, out k); return "key." + a + "=" + k; })); lines.Add("compose=" + ComposeFrom + "," + ComposeTo);
         lines.AddRange(Colors.Select(c => "color." + c.Key + "=#" + (c.Value.ToArgb() & 0xFFFFFF).ToString("X6")));
         lines.Add("updateAt=" + UpdateAt.Ticks); lines.Add("inCapture=" + (InCapture ? "1" : "0")); lines.Add("asAdmin=" + (AsAdmin ? "1" : "0"));
-        lines.Add("history=" + (KeepHistory ? "1" : "0")); lines.Add("skip=" + string.Join("|", Skip));
+        lines.Add("suggest=" + (Suggest ? "1" : "0")); lines.Add("history=" + (KeepHistory ? "1" : "0")); lines.Add("skip=" + string.Join("|", Skip));
         if (!Pinned.IsEmpty) lines.Add("pinned=" + Pinned.X + "," + Pinned.Y + "," + Pinned.Width + "," + Pinned.Height);
         lines.AddRange(On.Select(o => "lang." + o.Key + "=" + (o.Value ? "1" : "0") + "," + Model(o.Key) + "," + (NotAuto.Contains(o.Key) ? "0" : "1")));
         try { File.WriteAllLines(FilePath, lines); }
@@ -993,6 +995,7 @@ class App : Form
     readonly BarPanel panel;
     readonly FocusFrame frame;
     readonly PinnedForm pinned;
+    readonly SuggestCard card = new SuggestCard(); LibraryItem offer;   // 묶음 추천 카드와, 띄울 때를 기다리는 추천
     SettingsForm settings;          // 열려 있는 동안에는 번역을 쉰다
     bool started, preview;
     DateTime? hideAt;               // 글자를 벗어난 뒤 이 시각까지 패널에 닿지 않으면 닫는다
@@ -1035,6 +1038,7 @@ class App : Form
         compose = new ComposeForm(async (t, from, to, stop) => (await translator.TranslateTextAsync(t, from, to, stop)).Text);
         compose.LanguagesChosen += (a, b) => { this.cfg.ComposeFrom = a; this.cfg.ComposeTo = b; this.cfg.Save(); };
         hotkeys.Pressed += OnHotkey;
+        card.SettingsAsked += () => OpenSettings(1);
         BuildTray();
         Notice.Fallback = (t, m) => tray.ShowBalloonTip(8000, t, m, ToolTipIcon.Error);
         reader.Configure(cfg); translator.Configure(cfg);
@@ -1132,7 +1136,7 @@ class App : Form
     void OpenSettings(int tab = 0)
     {
         if (settings != null) { settings.OpenTab(tab); settings.Activate(); return; }
-        second.Stop(); Reset();
+        second.Stop(); Reset(); card.CloseNow();
         settings = new SettingsForm(cfg, MakeIcon(true), () => translator.StopAll());
         compose.CloseNow(); SyncKeys();
         settings.Saved += next =>
@@ -1171,7 +1175,7 @@ class App : Form
 
     void Toggle()
     {
-        second.Stop(); enabled = !enabled;
+        second.Stop(); enabled = !enabled; card.CloseNow(); offer = null;
         onItem.Checked = enabled;
         tray.Text = enabled ? "마우스 번역기 (켜짐)" : "마우스 번역기 (꺼짐)";
         var old = tray.Icon; tray.Icon = MakeIcon(enabled); if (old != null) old.Dispose();
@@ -1317,6 +1321,29 @@ class App : Form
     {
         edit = null; firstSource = source; firstTarget = target;
         if (cfg.KeepHistory) History.Add(lang, source, target, Similar);
+        if (cfg.Suggest) { var ignored = Study(lang, source); }
+    }
+
+    // 번역한 글의 분야를 알아보고, 추천할 묶음이 있으면 카드를 띄울 때를 기다린다.
+    string readApp = "";
+    async Task Study(string lang, string source)
+    {
+        string app = Apps.NameAt(Mouse);
+        if (app == Path.GetFileName(Application.ExecutablePath).ToLowerInvariant()) app = readApp; else readApp = app;   // 번역 창 위에 있으면 바로 앞에 읽던 앱으로 본다
+        await Suggest.Prepare();
+        var found = await Suggest.Look(source, lang, app, cfg.Target);
+        if (found != null) offer = found;
+    }
+
+    // 카드는 번역을 쉬거나 전체 화면일 때 띄우지 않고, 화면 아래 번역 창과 겹치지 않게 비킨다.
+    void SyncCard()
+    {
+        var over = BarMode && panel.Open ? panel.Bounds : Rectangle.Empty;
+        if (card.Visible) { card.Place(over); return; }
+        if (offer == null || !cfg.Suggest || !started || !enabled || settings != null || picker != null || compose.Visible || second.On || Suggest.Quiet) return;
+        var i = offer; offer = null;
+        if (i.Mine != null && i.Mine.On) return;
+        Suggest.Asked(i); card.Place(over); card.Offer(i);
     }
 
     // 보여줄 글(shown)에서의 자리와 색
@@ -1439,10 +1466,16 @@ class App : Form
     async Task Tick()
     {
         History.Flush(false);
-        hotkeys.Check(); WarnAdmin();
+        hotkeys.Check(); WarnAdmin(); SyncCard();
         if (picker != null || compose.Visible || opening) return;
         if (holding && settings == null) { Hold(Mouse, DateTime.UtcNow); return; }
         if (!enabled || !started || settings != null) return;
+        if (card.Visible && card.Bounds.Contains(Cursor.Position) && !second.On)
+        {
+            // 추천 카드를 누르는 중에는 카드의 글을 번역하지 않는다.
+            if (!PinnedMode && (Showing || pending)) { seq++; LeaveText(); }
+            last = Cursor.Position; movedAt = DateTime.UtcNow; done = false; lastPixels = null; return;
+        }
         if (cfg.CtrlOnly && fixedCursor == null && !second.On && (Native.GetAsyncKeyState(0x11) & 0x8000) == 0 && !(BarMode && panel.Open && panel.Expanded))
         {
             if (Showing || done) Reset();

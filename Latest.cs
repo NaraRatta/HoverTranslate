@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
@@ -16,9 +17,10 @@ static class Latest
     public const string Page = "https://github.com/" + Repo + "/releases/latest";
     public static string TestServer;   // 시험용: 이 PC의 서버
 
-    public static HttpClient Client()
+    // zip: 큰 글자 파일을 받을 때 줄여서 받는다. 설치 파일은 크기를 견주어야 하므로 그대로 받는다.
+    public static HttpClient Client(bool zip = false)
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var http = new HttpClient(new HttpClientHandler { AutomaticDecompression = zip ? DecompressionMethods.GZip : DecompressionMethods.None }) { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("HoverTranslate");
         return http;
     }
