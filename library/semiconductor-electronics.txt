@@ -85,6 +85,7 @@ full-wave rectifier = 전파 정류
 Joule heating = 줄 발열
 X-ray diffraction = X선 회절
 burn-in test = 번인 테스트
+parasitic capacitance = 기생 용량
 
 [일본어]
 極端紫外線リソグラフィ = 극자외선 리소그래피

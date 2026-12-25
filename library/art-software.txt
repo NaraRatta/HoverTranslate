@@ -113,6 +113,7 @@ Mesh Transform = 메시 변형
 Alter Size = 확대/축소
 Free Transformation = 자유 변형
 Mesh Transformation = 메시 변형
+Multi-Gesture Settings = 멀티 제스처 설정
 
 [일본어]
 比較(暗) = 비교(어두움)
@@ -275,6 +276,7 @@ Mesh Transformation = 메시 변형
 多角形選択 = 다각형 올가미 선택 도구
 縦横比を固定 = 비율 유지
 ノードで回転 = 노드를 이용한 회전
+切り取り・コピー・貼り付け = 자르기 · 복사 · 붙여넣기
 
 [중국어]
 "變暗" = 비교(어두움)
