@@ -1,4 +1,5 @@
 HoverTranslate library 1
+aerospace.txt	fc707fbd712d5d4245ca2d3d2a0de0e72a69ca4a5544e0f4dae7902a50d8988c	869	ko	en,ja,zh-CN,zh-TW	항공·우주공학 용어	Aerospace Engineering	논문, 항공우주공학, 항공, 우주, 로켓, 인공위성, 궤도, 공기역학, 비행기, 헬리콥터, aerospace, rocket, satellite, 航空宇宙, 航空航天, 航天	로켓, 인공위성, 궤도, 공기역학, 항공기 구조 용어를 우리나라에서 쓰는 말로 옮깁니다
 agriculture-gardening.txt	ce97c3c3875cf8d7d6a395dac18f1ede333a0a461c9854fe26394063c5f394ba	568	ko	en,ja,zh-CN,zh-TW	농업·원예 용어	Agriculture & Gardening	논문, 농업, 원예, 식물, 텃밭, 화분, 축산, 임업, 식물 키우기, agriculture, gardening, houseplant, 農業, 园艺, 園藝	농사와 축산, 식물 키우기, 병해충 용어를 우리나라에서 쓰는 말로 옮깁니다
 architecture-civil.txt	7ebb0bdd9d2cad4b44b025bec8cd9c6f0d4636bb65cabafbc6e14ed645ae88d2	1056	ko	en,ja,zh-CN,zh-TW	건축·토목 용어	Architecture & Civil Engineering	논문, 건축, 토목, 건설, 구조, 시공, 도시계획, 인테리어, architecture, civil engineering, construction, 建築, 土木, 建筑	구조, 시공, 재료, 건축 양식, 교량·댐·지반 용어를 우리나라에서 쓰는 말로 옮깁니다
 art-history-archaeology.txt	17998b544c1cf73fa0c5a63890d680985ede26329db7dad99a6c2f9aa46986e1	495	ko	en,ja,zh-CN,zh-TW	미술사·고고학 용어	Art History & Archaeology	논문, 미술사, 고고학, 미술, 유물, 유적, 박물관, 문화재, art history, archaeology, 美術史, 考古学, 考古學	미술 사조와 기법, 유물과 유적, 선사 시대 문화 용어를 우리나라에서 쓰는 말로 옮깁니다
@@ -76,4 +77,4 @@ video-music.txt	1bba5d220a61066bf94d7b5ec78a0122371f8b6f2f6f4f1d98333359801659c8
 world-history.txt	b01c9a46a95aae72f0dd3241eb9835ce5c79a0345c95b9a200d54d3d2c12a259	2072	ko	en,ja,zh-CN,zh-TW	세계사 용어	World History	논문, 세계사, 역사, 서양사, 동양사, 중국사, 일본사, 로마, 중세, 전쟁, 혁명, 냉전, history, world history, 世界史, 歴史, 历史, 歷史	세계사의 인물, 나라, 사건, 전쟁, 조약 이름을 우리나라 교과서와 사전에서 쓰는 말로 옮깁니다
 wuthering-waves.txt	7cfb934f7931b40d66f05e66003189c5a0c2da337115344eebd588699db312ef	8950	ko	en,ja,zh-CN,zh-TW	명조: 워더링 웨이브 용어	Wuthering Waves	게임, 명조, 워더링웨이브, 띵조, 쿠로게임즈, kuro games, wuwa, 공명자, 방랑자, 鳴潮, 鸣潮	공명자, 무기, 에코, 스킬, 몬스터, 아이템, 지역 이름을 한국어판 표기로 옮깁니다
 zenless-zone-zero.txt	32a13942914de59ff54564c7362c4725e9cd9200e7e5b4566ca7b40d6f86f549	1974	ko	en,ja,zh-CN,zh-TW	젠레스 존 제로 용어	Zenless Zone Zero	게임, 젠존제, 젠레스, 호요버스, 에이전트, 엔진, 디스크, 방부, ZZZ, zenless, ゼンゼロ, ゼンレスゾーンゼロ, 绝区零, 絕區零	에이전트, W-엔진, 디스크, 적, 지역 이름을 한국어판 공식 표기로 옮깁니다
-topics.tsv	3e951361ea8051f6a5cd46422462e1754e34f6b8401d5b8fabaf60f3ddee5f40
+topics.tsv	cd800ecec2ce6336e72b1dd7902b4f8a1f83d25eaa0c3754e729ca835ad7dea6
